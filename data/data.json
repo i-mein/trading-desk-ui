@@ -1,122 +1,24 @@
 {
   "schema_version": 1,
-  "generated_at": "2026-12-19T20:40:00+00:00",
+  "generated_at": "2026-12-19T21:20:43+00:00",
   "totals": {
-    "equity": 25840.5,
-    "unrealized_pnl": 412.3,
-    "open_positions": 3,
-    "pending_orders": 4
+    "equity": 0.0,
+    "unrealized_pnl": 0,
+    "open_positions": 0,
+    "pending_orders": 0
   },
   "accounts": [
-    {
-      "id": "blofin",
-      "name": "BloFin",
-      "currency": "USDT",
-      "equity": 18200.4,
-      "available_balance": 11050.2,
-      "unrealized_pnl": 310.1,
-      "status": "ok",
-      "error": null
-    },
     {
       "id": "hyperliquid",
       "name": "Hyperliquid",
       "currency": "USDC",
-      "equity": 7640.1,
-      "available_balance": 5200.0,
-      "unrealized_pnl": 102.2,
+      "equity": 0.0,
+      "available_balance": 0.0,
+      "unrealized_pnl": 0,
       "status": "ok",
       "error": null
     }
   ],
-  "positions": [
-    {
-      "exchange": "blofin",
-      "symbol": "LINK_USDT",
-      "side": "long",
-      "size": 900,
-      "entry_price": 7.63,
-      "mark_price": 7.898,
-      "stop_loss": 4.364,
-      "take_profit": 14.162,
-      "liquidation_price": 3.9,
-      "leverage": 5,
-      "margin_mode": "cross",
-      "unrealized_pnl": 241.2
-    },
-    {
-      "exchange": "blofin",
-      "symbol": "PYTH_USDT",
-      "side": "long",
-      "size": 40000,
-      "entry_price": 0.0404,
-      "mark_price": 0.0449,
-      "stop_loss": 0.04055,
-      "take_profit": 0.04798,
-      "liquidation_price": 0.03,
-      "leverage": 3,
-      "margin_mode": "isolated",
-      "unrealized_pnl": 180.0
-    },
-    {
-      "exchange": "hyperliquid",
-      "symbol": "ENA_USDC",
-      "side": "long",
-      "size": 20000,
-      "entry_price": 0.11972,
-      "mark_price": 0.12779,
-      "stop_loss": 0.08707,
-      "take_profit": 0.18502,
-      "liquidation_price": 0.07,
-      "leverage": 4,
-      "margin_mode": "cross",
-      "unrealized_pnl": 161.4
-    }
-  ],
-  "limit_orders": [
-    {
-      "exchange": "hyperliquid",
-      "symbol": "BOME_USDC",
-      "side": "long",
-      "order_type": "Limit",
-      "limit_price": 0.0004408,
-      "size": 5000000,
-      "reduce_only": false,
-      "mark_price": 0.000447,
-      "distance_pct": 1.41
-    },
-    {
-      "exchange": "hyperliquid",
-      "symbol": "ENS_USDC",
-      "side": "long",
-      "order_type": "Limit",
-      "limit_price": 2.93,
-      "size": 300,
-      "reduce_only": false,
-      "mark_price": 3.05,
-      "distance_pct": 3.87
-    },
-    {
-      "exchange": "blofin",
-      "symbol": "AAVE_USDT",
-      "side": "long",
-      "order_type": "limit",
-      "limit_price": 89.08,
-      "size": 20,
-      "reduce_only": false,
-      "mark_price": 95.4,
-      "distance_pct": 6.68
-    },
-    {
-      "exchange": "blofin",
-      "symbol": "QNT_USDT",
-      "side": "long",
-      "order_type": "limit",
-      "limit_price": 112.0,
-      "size": 10,
-      "reduce_only": false,
-      "mark_price": 121.4,
-      "distance_pct": 7.75
-    }
-  ]
+  "positions": [],
+  "limit_orders": []
 }

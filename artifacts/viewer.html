@@ -21,12 +21,21 @@ h2{font-size:16px;margin:28px 0 2px}.sub{color:var(--mut);font-size:12px;margin-
 .bar .sl,.bar .tp{position:absolute;top:12px;font-size:11px;white-space:nowrap}.sl{color:var(--r)}.tp{color:var(--g);right:0}
 .badge{font-size:11px;padding:1px 6px;border-radius:4px;background:#232326;color:var(--mut);margin-left:6px}
 .err{background:#3a1816;border:1px solid #6b2622;padding:8px 12px;border-radius:6px;margin-top:10px}
-select,button{background:var(--card);color:var(--tx);border:1px solid var(--line);border-radius:6px;padding:5px 10px}
+select,button{background:var(--card);color:var(--tx);border:1px solid var(--line);border-radius:6px;padding:5px 10px;font:inherit;font-size:13px}
+button{cursor:pointer}button:hover{border-color:#3a3a3e}button:disabled{opacity:.5;cursor:wait}
+.ctl{display:flex;flex-wrap:wrap;align-items:center;gap:6px}
+.msg{font-size:12px;margin-top:6px;min-height:16px}.msg.ok{color:var(--g)}.msg.bad{color:var(--r)}
+.srcnote{font-size:11px;padding:1px 6px;border-radius:4px;background:#2b2412;color:#e0b341;margin-left:8px;vertical-align:middle}
 @media(max-width:700px){.row{grid-template-columns:1fr}}
 </style></head><body>
-<div class="top"><h1 style="margin:0;font-size:20px">Futures Desk</h1>
-<div><select id="ex"><option value="all">All exchanges</option></select>
-<button id="rf">Refresh</button> <span class="mut" id="stamp"></span></div></div>
+<div class="top"><h1 style="margin:0;font-size:20px">Futures Desk<span class="srcnote" id="srcnote" hidden></span></h1>
+<div class="ctl"><select id="src" title="Data source"><option value="live">Live (data.json)</option></select>
+<select id="ex" title="Exchange filter"><option value="all">All exchanges</option></select>
+<button id="rf" title="Reload the selected source">Refresh</button>
+<button id="fetch" title="Run fetch_data.py now and reload live data">Fetch now</button>
+<button id="snap" title="Save the selected source as a timestamped snapshot">Save snapshot</button>
+<span class="mut" id="stamp"></span></div></div>
+<div class="msg" id="msg"></div>
 <div id="errs"></div><div class="cards" id="cards"></div>
 <h2>Open positions</h2><div class="sub" id="psub"></div><div id="pos"></div>
 <h2>Closest to fill</h2><div class="sub" id="osub"></div><div id="ord"></div>
@@ -74,18 +83,48 @@ function render(){
     <div class="mut">limit ${fmtP(o.limit_price)} · mark ${fmtP(o.mark_price)}${o.reduce_only?" · reduce-only":""}</div></div>
     <div class="num" style="font-size:16px">${o.distance_pct==null?"–":fmtM(o.distance_pct)+"%"}</div></div>`).join("")||'<div class="mut">None</div>';
 }
-async function load(){
+function say(t,ok=true){const m=$("msg");m.textContent=t;m.className="msg "+(ok?"ok":"bad");clearTimeout(say.t);say.t=setTimeout(()=>m.textContent="",8000)}
+async function loadSources(select){
   try{
-    const r=await fetch(DATA_URL+"?t="+Date.now(),{cache:"no-store"});
+    const r=await fetch("sources?t="+Date.now(),{cache:"no-store"});if(!r.ok)throw new Error(r.status);
+    const list=await r.json(),cur=select||$("src").value;
+    $("src").innerHTML=list.map(s=>`<option value="${esc(s.id)}">${esc(s.label)}</option>`).join("");
+    $("src").value=list.some(s=>s.id===cur)?cur:"live";
+  }catch(e){/* no /sources (e.g. plain static server): keep live only */}
+}
+async function load(){
+  const src=$("src").value,live=src==="live";
+  $("srcnote").hidden=live;$("srcnote").textContent=live?"":$("src").selectedOptions[0]?.textContent||src;
+  try{
+    const r=await fetch(DATA_URL+"?source="+encodeURIComponent(src)+"&t="+Date.now(),{cache:"no-store"});
     if(!r.ok)throw new Error(r.status);
     D=await r.json();
     const cur=$("ex").value;
     $("ex").innerHTML='<option value="all">All exchanges</option>'+D.accounts.map(a=>`<option value="${esc(a.id)}">${esc(a.name)}</option>`).join("");
     $("ex").value=[...$("ex").options].some(o=>o.value===cur)?cur:"all";
-    const age=Math.round((Date.now()-new Date(D.generated_at))/1000);
-    $("stamp").textContent=`Updated ${new Date(D.generated_at).toLocaleTimeString("en-GB")} (${age}s ago)`;
+    const age=Math.round((Date.now()-new Date(D.generated_at))/1000),t=new Date(D.generated_at);
+    $("stamp").textContent=live?`Updated ${t.toLocaleTimeString("en-GB")} (${age}s ago)`:`Data from ${t.toLocaleString("en-GB")}`;
     render();
   }catch(e){$("stamp").textContent="Failed to load data.json: "+e.message}
 }
-$("ex").onchange=()=>D&&render();$("rf").onclick=load;load();setInterval(load,POLL_MS);
+async function post(url){const r=await fetch(url,{method:"POST"});let j={};try{j=await r.json()}catch(e){}return [r,j]}
+$("snap").onclick=async()=>{
+  const b=$("snap");b.disabled=true;
+  try{const [r,j]=await post("snapshot?source="+encodeURIComponent($("src").value));
+    if(!r.ok)throw new Error(j.error||r.status);
+    await loadSources();say(`Saved ${j.name}`);
+  }catch(e){say("Snapshot failed: "+e.message,false)}finally{b.disabled=false}
+};
+$("fetch").onclick=async()=>{
+  const b=$("fetch");b.disabled=true;b.textContent="Fetching…";
+  try{const [r,j]=await post("fetch");
+    const log=((j.stderr||"")+(j.stdout||"")).trim().split("\n").filter(Boolean);
+    if(!r.ok)throw new Error(j.error||log.slice(-1)[0]||r.status);
+    $("src").value="live";await load();
+    const skips=log.filter(l=>l.startsWith("[skip]")||l.startsWith("[error]"));
+    say("Fetched live data"+(skips.length?" · "+skips.join(" · "):""),!log.some(l=>l.startsWith("[error]")));
+  }catch(e){say("Fetch failed: "+e.message,false)}finally{b.disabled=false;b.textContent="Fetch now"}
+};
+$("src").onchange=load;$("ex").onchange=()=>D&&render();$("rf").onclick=async()=>{await loadSources();load()};
+loadSources().then(load);setInterval(load,POLL_MS);
 </script></body></html>

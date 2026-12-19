@@ -1,14 +1,16 @@
 #!/usr/bin/env python3
 """Offline smoke test: no exchange APIs are called.
 
-1. Validates the example data/data.json against the schema the viewer expects.
+1. Validates the example data/sample.json against the schema the viewer expects.
 2. Runs fetch_data.build() with every source disabled and network blocked.
-3. Starts serve.py on a free port and checks /viewer.html and /data.json.
+3. Starts serve.py on a free port (temp live file + temp snapshot dir) and checks
+   /viewer.html, /data.json, /sources, POST /snapshot and POST /fetch.
 
 Run:  uv run python scripts/smoke_test.py
 """
 import json
 import os
+import shutil
 import socket
 import subprocess
 import sys
@@ -18,7 +20,8 @@ import urllib.request
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-EXAMPLE = ROOT / "data" / "data.json"
+EXAMPLE = ROOT / "data" / "sample.json"
+SAMPLE = EXAMPLE
 failures = []
 
 
@@ -87,12 +90,28 @@ def get(url):
         return r.status, r.headers.get("Content-Type", ""), r.read()
 
 
+def post(url):
+    req = urllib.request.Request(url, method="POST")
+    try:
+        with urllib.request.urlopen(req, timeout=60) as r:
+            return r.status, json.loads(r.read())
+    except urllib.error.HTTPError as e:
+        return e.code, json.loads(e.read() or b"{}")
+
+
 def serve_check():
     port = free_port()
-    print(f"[serve] serve.py on :{port}")
-    env = {**os.environ, "PORT": str(port), "HOST": "127.0.0.1", "OUTPUT_FILE": str(EXAMPLE)}
+    print(f"[serve] serve.py on :{port} (temp live file + temp snapshot dir)")
+    tmp = Path(tempfile.mkdtemp(prefix="desk-smoke-"))
+    live = tmp / "live.json"
+    live.write_text(EXAMPLE.read_text())
+    env = {**os.environ, "PORT": str(port), "HOST": "127.0.0.1", "OUTPUT_FILE": str(live),
+           "SNAPSHOT_DIR": str(tmp / "snapshots"),
+           # blank credentials so the /fetch subprocess skips every exchange (no network)
+           "BLOFIN_API_KEY": "", "BLOFIN_API_SECRET": "", "BLOFIN_PASSPHRASE": "",
+           "HYPERLIQUID_ADDRESS": "", "GMGN_MANUAL_FILE": ""}
     proc = subprocess.Popen([sys.executable, str(ROOT / "src" / "serve.py")], env=env,
-                            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                            stdout=subprocess.DEVNULL, stderr=None if os.getenv("SMOKE_DEBUG") else subprocess.DEVNULL)
     try:
         base = f"http://127.0.0.1:{port}"
         for _ in range(50):
@@ -102,16 +121,42 @@ def serve_check():
                 time.sleep(0.1)
         st, ct, body = get(base + "/viewer.html")
         check(st == 200 and "text/html" in ct, "/viewer.html -> 200 text/html")
-        check(b'DATA_URL="data.json"' in body, "viewer fetches data.json")
+        for el in ('id="src"', 'id="snap"', 'id="fetch"'):
+            check(el.encode() in body, f"viewer has {el}")
         st, ct, body = get(base + "/data.json?t=1")
         check(st == 200 and "json" in ct, "/data.json -> 200 application/json")
-        check(json.loads(body) == json.loads(EXAMPLE.read_text()), "/data.json serves the example file")
-        try:
-            get(base + "/../.env"); check(False, "/.env not exposed")
-        except urllib.error.HTTPError as e:
-            check(e.code == 404, "unknown paths (e.g. .env) -> 404")
+        check(json.loads(body) == json.loads(EXAMPLE.read_text()), "/data.json (live) serves OUTPUT_FILE")
+
+        ids = [s["id"] for s in json.loads(get(base + "/sources")[2])]
+        check(ids[:2] == ["live", "sample"], f"/sources lists live + sample ({ids})")
+        body = get(base + "/data.json?source=sample")[2]
+        check(json.loads(body) == json.loads(SAMPLE.read_text()), "?source=sample serves data/sample.json")
+
+        code, res = post(base + "/snapshot?source=live")
+        name = res.get("name", "")
+        check(code == 201 and name.startswith("snapshot_"), f"POST /snapshot -> 201 {name}")
+        check((tmp / "snapshots" / name).is_file(), "snapshot file written to SNAPSHOT_DIR")
+        ids = [s["id"] for s in json.loads(get(base + "/sources")[2])]
+        check(f"snapshot:{name}" in ids, "snapshot appears in /sources")
+        body = get(base + f"/data.json?source=snapshot:{name}")[2]
+        check(json.loads(body) == json.loads(EXAMPLE.read_text()), "snapshot serves copied data")
+        code2, res2 = post(base + "/snapshot?source=live")
+        check(code2 == 201 and res2.get("name") != name, "second snapshot same second gets unique name")
+
+        code, res = post(base + "/fetch")
+        check(code == 200 and res.get("ok"), f"POST /fetch runs fetch_data.py (rc={res.get('returncode')})")
+        check("[skip] blofin" in res.get("stderr", ""), "fetch skipped unconfigured exchanges")
+        check(json.loads(live.read_text())["accounts"] == [], "fetch rewrote the live file (temp)")
+
+        for bad in ("/../.env", "/data.json?source=snapshot:../../.env", "/data.json?source=nope"):
+            try:
+                get(base + bad); check(False, f"{bad} -> 404")
+            except urllib.error.HTTPError as e:
+                check(e.code == 404, f"{bad} -> 404")
+        check(post(base + "/snapshot?source=snapshot:../x.json")[0] == 404, "snapshot of bad source -> 404")
     finally:
         proc.terminate(); proc.wait(5)
+        shutil.rmtree(tmp, ignore_errors=True)
 
 
 if __name__ == "__main__":

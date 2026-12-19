@@ -7,9 +7,11 @@ and pending limits sorted by distance to fill), refreshing every 10 s.
 
 ```
 src/fetch_data.py      exchanges -> data/data.json
-src/serve.py           serves /viewer.html and /data.json on 127.0.0.1
+src/serve.py           serves the viewer + data, snapshot and fetch endpoints on 127.0.0.1
 artifacts/viewer.html  the viewer (static HTML + JS)
-data/data.json         example data (overwritten by fetch_data.py)
+data/data.json         live data (overwritten by fetch_data.py)
+data/sample.json       example data, never overwritten
+data/snapshots/        saved snapshots (git-ignored)
 scripts/smoke_test.py  offline test, no exchange calls
 ```
 
@@ -30,6 +32,8 @@ cp .env.example .env       # then fill in your keys
 | `OUTPUT_FILE` | where the fetcher writes and the server reads (default `data/data.json`) |
 | `REFRESH_SECONDS` | fetch interval for `--loop` (default 15) |
 | `HOST`, `PORT` | viewer server address (default `127.0.0.1:8000`) |
+| `SNAPSHOT_DIR` | where **Save snapshot** writes (default `data/snapshots`) |
+| `FETCH_TIMEOUT` | seconds before **Fetch now** gives up (default 120) |
 
 Any exchange left blank is skipped.
 
@@ -42,7 +46,23 @@ uv run python src/serve.py               # terminal 2
 
 Open http://127.0.0.1:8000/viewer.html.
 
-To look at the viewer with the example data only, skip the fetcher and run `serve.py`.
+## Viewer controls
+
+- **Source** dropdown: *Live* (`data.json`, re-read every 10 s), *Sample* (`sample.json`)
+  or any saved snapshot, newest first.
+- **Exchange** dropdown: filter by account.
+- **Refresh**: reload the selected source and the list of snapshots.
+- **Fetch now**: runs `src/fetch_data.py` once on the server, then shows the live data.
+  Exchanges that are skipped or fail are listed under the header. Exchanges with no
+  keys in `.env` are skipped, so with an empty `.env` this writes an **empty**
+  `data.json`.
+- **Save snapshot**: copies the selected source to
+  `data/snapshots/snapshot_YYYYMMDDTHHMMSSZ.json` (UTC) and adds it to the Source list.
+
+To look at the example data only, run `serve.py` and pick *Sample*.
+
+Server endpoints (local only): `GET /sources`, `GET /data.json?source=live|sample|snapshot:<file>`,
+`POST /snapshot?source=<id>`, `POST /fetch`.
 
 ## Smoke test (offline)
 
@@ -50,7 +70,8 @@ To look at the viewer with the example data only, skip the fetcher and run `serv
 uv run python scripts/smoke_test.py
 ```
 
-The test checks `data/data.json` against the schema, runs `fetch_data.build()` with every
-source disabled and network calls blocked, and starts the server to check
-`/viewer.html` and `/data.json`. It makes no exchange calls and doesn't write to
-`data/data.json`.
+The test checks `data/sample.json` against the schema and runs `fetch_data.build()` with
+every source disabled and network calls blocked. It then starts the server on a temporary
+live file and snapshot folder, and checks the viewer, the sources list, snapshots,
+**Fetch now** and that bad paths return 404. It makes no exchange calls and doesn't
+touch `data/`. Set `SMOKE_DEBUG=1` to see the server log.
