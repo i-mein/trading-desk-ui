@@ -1,0 +1,91 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><title>Futures Desk</title>
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<style>
+:root{--bg:#0f0f10;--card:#161617;--line:#262628;--tx:#f2f2f2;--mut:#8a8a90;--g:#10c27a;--r:#e5534b}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--tx);font:14px/1.4 Inter,system-ui,sans-serif;padding:20px;max-width:1100px;margin:auto}
+h2{font-size:16px;margin:28px 0 2px}.sub{color:var(--mut);font-size:12px;margin-bottom:8px}
+.top{display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px}
+.cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:10px;margin-top:12px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:8px;padding:12px}
+.card .l{color:var(--mut);font-size:12px}.card .v{font-size:20px;font-weight:600}
+.row{display:grid;grid-template-columns:190px 120px 1fr;align-items:center;gap:12px;padding:12px 4px;border-top:1px solid var(--line)}
+.lrow{display:grid;grid-template-columns:1fr auto;padding:12px 4px;border-top:1px solid var(--line)}
+.sym{font-weight:700}.tag{font-size:11px;font-weight:600;margin-left:6px}.long{color:var(--g)}.short{color:var(--r)}
+.mut{color:var(--mut);font-size:12px}.num{font-weight:600}.pos{color:var(--g)}.neg{color:var(--r)}
+.bar{position:relative;height:6px;background:#262628;border-radius:3px;margin:10px 0 16px}
+.bar .loss{position:absolute;top:0;height:6px;background:#b0302b;border-radius:3px 0 0 3px}
+.bar .gain{position:absolute;top:0;height:6px;background:#17973e;border-radius:0 3px 3px 0}
+.bar .ent{position:absolute;top:-4px;height:14px;border-left:1px dashed #aaa}
+.bar .dot{position:absolute;top:-4px;width:14px;height:14px;border-radius:50%;background:var(--g);transform:translateX(-50%);border:2px solid #0f0f10}
+.bar .sl,.bar .tp{position:absolute;top:12px;font-size:11px;white-space:nowrap}.sl{color:var(--r)}.tp{color:var(--g);right:0}
+.badge{font-size:11px;padding:1px 6px;border-radius:4px;background:#232326;color:var(--mut);margin-left:6px}
+.err{background:#3a1816;border:1px solid #6b2622;padding:8px 12px;border-radius:6px;margin-top:10px}
+select,button{background:var(--card);color:var(--tx);border:1px solid var(--line);border-radius:6px;padding:5px 10px}
+@media(max-width:700px){.row{grid-template-columns:1fr}}
+</style></head><body>
+<div class="top"><h1 style="margin:0;font-size:20px">Futures Desk</h1>
+<div><select id="ex"><option value="all">All exchanges</option></select>
+<button id="rf">Refresh</button> <span class="mut" id="stamp"></span></div></div>
+<div id="errs"></div><div class="cards" id="cards"></div>
+<h2>Open positions</h2><div class="sub" id="psub"></div><div id="pos"></div>
+<h2>Closest to fill</h2><div class="sub" id="osub"></div><div id="ord"></div>
+<script>
+const DATA_URL="data.json", POLL_MS=10000;
+const $=id=>document.getElementById(id);
+const fmtP=n=>n==null?"–":(n>=1000?n.toLocaleString("en",{maximumFractionDigits:2}):n>=1?+n.toFixed(4):+n.toPrecision(4));
+const fmtM=(n,d=2)=>n==null?"–":n.toLocaleString("en",{minimumFractionDigits:d,maximumFractionDigits:d});
+const cls=n=>n>=0?"pos":"neg";
+const esc=s=>String(s??"").replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+let D=null;
+
+function bar(p){
+  const {stop_loss:sl,take_profit:tp,entry_price:en,mark_price:mk,side}=p;
+  if(sl==null||tp==null||mk==null)return `<div class="mut">No SL/TP set · mark ${fmtP(mk)}</div>`;
+  const lo=Math.min(sl,tp),hi=Math.max(sl,tp),pc=v=>Math.max(0,Math.min(100,(v-lo)/(hi-lo)*100));
+  const slPos=pc(sl),tpPos=pc(tp),e=pc(en),m=pc(mk);
+  // red zone between SL and entry, green zone between entry and TP
+  const a=Math.min(slPos,e),b=Math.abs(e-slPos),c=Math.min(e,tpPos),d=Math.abs(tpPos-e);
+  return `<div class="bar"><div class="loss" style="left:${a}%;width:${b}%"></div>
+  <div class="gain" style="left:${c}%;width:${d}%"></div><div class="ent" style="left:${e}%"></div>
+  <div class="dot" style="left:${m}%"></div>
+  <span class="sl" style="left:${slPos<50?0:"auto"};right:${slPos<50?"auto":0}">SL ${fmtP(sl)}</span>
+  <span class="${"tp"}" style="${tpPos<50?"left:0;right:auto":""}">TP ${fmtP(tp)}</span></div>`;
+}
+function render(){
+  const f=$("ex").value, ok=x=>f==="all"||x.exchange===f||x.id===f;
+  const acc=D.accounts.filter(ok),pos=D.positions.filter(ok),ord=D.limit_orders.filter(ok);
+  const eq=acc.reduce((s,a)=>s+a.equity,0),up=acc.reduce((s,a)=>s+a.unrealized_pnl,0),av=acc.reduce((s,a)=>s+a.available_balance,0);
+  $("cards").innerHTML=
+   `<div class="card"><div class="l">Total equity</div><div class="v">$${fmtM(eq)}</div></div>
+    <div class="card"><div class="l">Available balance</div><div class="v">$${fmtM(av)}</div></div>
+    <div class="card"><div class="l">Unrealized PnL</div><div class="v ${cls(up)}">${up>=0?"+":""}${fmtM(up)}</div></div>`+
+   acc.map(a=>`<div class="card"><div class="l">${esc(a.name)} equity</div><div class="v">${fmtM(a.equity)} <span class="mut">${esc(a.currency)}</span></div></div>`).join("");
+  $("errs").innerHTML=D.accounts.filter(a=>a.status==="error").map(a=>`<div class="err"><b>${esc(a.name)}</b>: ${esc(a.error)}</div>`).join("");
+  $("psub").textContent=`${pos.length} open positions`;
+  $("pos").innerHTML=pos.map(p=>`<div class="row"><div><span class="sym">${esc(p.symbol)}</span><span class="tag ${p.side}">${p.side.toUpperCase()}</span>
+    <span class="badge">${esc(p.exchange)}</span><div class="mut">${p.leverage?p.leverage+"x · ":""}${esc(p.margin_mode||"")} · size ${fmtP(p.size)}</div></div>
+    <div><div class="num">${fmtP(p.mark_price)}</div><div class="mut">entry ${fmtP(p.entry_price)}</div>
+    <div class="${cls(p.unrealized_pnl)}">${p.unrealized_pnl>=0?"+":""}${fmtM(p.unrealized_pnl)}</div></div>
+    <div>${bar(p)}</div></div>`).join("")||'<div class="mut">None</div>';
+  $("osub").textContent=`${ord.length} plays awaiting fill · distance of nearest limit from price`;
+  $("ord").innerHTML=ord.slice().sort((a,b)=>(a.distance_pct??1e9)-(b.distance_pct??1e9)).map(o=>`<div class="lrow">
+    <div><span class="sym">${esc(o.symbol)}</span><span class="tag ${o.side}">${o.side.toUpperCase()}</span><span class="badge">${esc(o.exchange)}</span>
+    <div class="mut">limit ${fmtP(o.limit_price)} · mark ${fmtP(o.mark_price)}${o.reduce_only?" · reduce-only":""}</div></div>
+    <div class="num" style="font-size:16px">${o.distance_pct==null?"–":fmtM(o.distance_pct)+"%"}</div></div>`).join("")||'<div class="mut">None</div>';
+}
+async function load(){
+  try{
+    const r=await fetch(DATA_URL+"?t="+Date.now(),{cache:"no-store"});
+    if(!r.ok)throw new Error(r.status);
+    D=await r.json();
+    const cur=$("ex").value;
+    $("ex").innerHTML='<option value="all">All exchanges</option>'+D.accounts.map(a=>`<option value="${esc(a.id)}">${esc(a.name)}</option>`).join("");
+    $("ex").value=[...$("ex").options].some(o=>o.value===cur)?cur:"all";
+    const age=Math.round((Date.now()-new Date(D.generated_at))/1000);
+    $("stamp").textContent=`Updated ${new Date(D.generated_at).toLocaleTimeString("en-GB")} (${age}s ago)`;
+    render();
+  }catch(e){$("stamp").textContent="Failed to load data.json: "+e.message}
+}
+$("ex").onchange=()=>D&&render();$("rf").onclick=load;load();setInterval(load,POLL_MS);
+</script></body></html>
