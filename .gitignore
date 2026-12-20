@@ -223,4 +223,4 @@ __marimo__/
 .streamlit/secrets.toml
 
 # Trading desk: private account data (live file + snapshots)
-data/
+data/*.json

@@ -77,3 +77,7 @@ every source disabled and network calls blocked. It then starts the server on a 
 live file and snapshot folder, and checks the viewer, the sources list, snapshots,
 **Fetch now** and that bad paths return 404. It makes no exchange calls and doesn't
 touch `data/`. Set `SMOKE_DEBUG=1` to see the server log.
+
+## Docs
+
+- [Discord integration: hosted bot and Discord Activity](docs/discord-integration.md)
