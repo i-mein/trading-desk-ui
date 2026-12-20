@@ -69,7 +69,7 @@ Desk data needs to say whose it is. Add an `owner` field and bump `schema_versio
 ```json
 {
   "schema_version": 2,
-  "owner": {"discord_id": "123…", "display_name": "ime"},
+  "owner": {"discord_id": "123…", "display_name": "trader1"},
   "generated_at": "…",
   "accounts": […], "positions": […], "limit_orders": […]
 }

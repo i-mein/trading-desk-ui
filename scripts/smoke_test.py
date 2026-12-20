@@ -81,12 +81,52 @@ def offline_build():
     check(d["accounts"] == [] and d["positions"] == [], "no sources -> empty payload, no network")
     validate(d, "build() output")
     okx_mapping(fetch_data)
+    blofin_mapping(fetch_data)
 
 
 class FakeResp:
     def __init__(self, j): self.j = j
     def raise_for_status(self): pass
     def json(self): return self.j
+
+
+def blofin_mapping(fetch_data):
+    """BloFin.fetch() against canned responses: contract sizes converted to coins."""
+    print("[blofin] fetch() with canned API responses")
+    data = {
+        "/api/v1/account/balance": {"totalEquity": "2000", "details": [{"currency": "USDT", "available": "1500"}]},
+        "/api/v1/account/positions": [
+            {"instId": "BTC-USDT", "positionSide": "net", "positions": "5", "averagePrice": "100000",
+             "markPrice": "101000", "liquidationPrice": "80000", "leverage": "10", "marginMode": "cross",
+             "unrealizedPnl": "5"}],
+        "/api/v1/trade/orders-pending": [
+            {"instId": "ETH-USDT", "side": "buy", "orderType": "limit", "price": "3000", "size": "20",
+             "reduceOnly": "false", "slTriggerPrice": "2900", "tpTriggerPrice": ""}],
+        "/api/v1/trade/orders-tpsl-pending": [{"instId": "BTC-USDT", "slTriggerPrice": "98000", "tpTriggerPrice": ""}],
+        "/api/v1/market/tickers": [{"instId": "BTC-USDT", "last": "101000"}, {"instId": "ETH-USDT", "last": "3100"}],
+        "/api/v1/market/instruments": [{"instId": "BTC-USDT", "contractValue": "0.001"},
+                                       {"instId": "ETH-USDT", "contractValue": "0.01"}],
+    }
+
+    def fake_get(url, headers=None, timeout=None):
+        route = url.split("blofin.com", 1)[1].split("?")[0]
+        return FakeResp({"code": "0", "data": data[route]})
+
+    os.environ.update(BLOFIN_API_KEY="k", BLOFIN_API_SECRET="s", BLOFIN_PASSPHRASE="p",
+                      BLOFIN_BASE_URL="https://openapi.blofin.com")
+    fetch_data.requests.get = fake_get
+    try:
+        acc, pos, ords = fetch_data.BloFin().fetch()
+    finally:
+        for k in ("BLOFIN_API_KEY", "BLOFIN_API_SECRET", "BLOFIN_PASSPHRASE"):
+            os.environ[k] = ""
+    p, o = pos[0], ords[0]
+    check(abs(p["size"] - 0.005) < 1e-12 and p["size_unit"] == "coin" and p["contracts"] == 5,
+          "position: 5 contracts x 0.001 -> 0.005 BTC")
+    check(p["stop_loss"] == 98000, "position SL from tpsl orders")
+    check(abs(o["size"] - 0.2) < 1e-12 and o["stop_loss"] == 2900 and o["take_profit"] is None,
+          "order: 20 x 0.01 -> 0.2 ETH, attached SL read")
+    check(acc["equity"] == 2000 and acc["available_balance"] == 1500, "balance mapped")
 
 
 def okx_mapping(fetch_data):
@@ -107,13 +147,17 @@ def okx_mapping(fetch_data):
             {"instType": "SWAP", "instId": "DOGE-USDT-SWAP", "posSide": "net", "pos": "0", "upl": "0"}],
         "/api/v5/trade/orders-pending": [
             {"instId": "BTC-USDT-SWAP", "side": "buy", "ordType": "limit", "px": "95000", "sz": "2",
-             "reduceOnly": "false"},
+             "reduceOnly": "false", "attachAlgoOrds": [{"slTriggerPx": "90000", "tpTriggerPx": "110000"}]},
             {"instId": "BTC-USDT-SWAP", "side": "sell", "ordType": "market", "px": "", "sz": "1",
              "reduceOnly": "true"}],
         "/api/v5/trade/orders-algo-pending": [
             {"instId": "ETH-USDT-SWAP", "posSide": "long", "slTriggerPx": "2800", "tpTriggerPx": "3600"}],
         "/api/v5/market/tickers": [{"instId": "BTC-USDT-SWAP", "last": "100000"},
                                    {"instId": "SOL-USDT-SWAP", "last": "140.1"}],
+        "/api/v5/public/instruments": [
+            {"instId": "BTC-USDT-SWAP", "ctType": "linear", "ctVal": "0.01", "ctMult": "1"},
+            {"instId": "ETH-USDT-SWAP", "ctType": "linear", "ctVal": "0.1", "ctMult": "1"},
+            {"instId": "BTC-USD-SWAP", "ctType": "inverse", "ctVal": "100", "ctMult": "1"}],
     }
     calls = []
 
@@ -141,7 +185,11 @@ def okx_mapping(fetch_data):
     by = {p["symbol"]: p for p in pos}
     check(set(by) == {"SOL_USDT", "ETH_USDT"}, f"SWAP positions only, zero size dropped ({sorted(by)})")
     sol, eth = by.get("SOL_USDT", {}), by.get("ETH_USDT", {})
-    check(sol.get("side") == "short" and sol.get("size") == 12, "net mode: negative pos -> short, abs size")
+    check(sol.get("side") == "short" and sol.get("contracts") == 12, "net mode: negative pos -> short, abs size")
+    check(sol.get("size_unit") == "contracts" and sol.get("size") == 12,
+          "no instrument spec -> size kept in contracts and flagged")
+    check(eth.get("size_unit") == "coin" and abs(eth.get("size", 0) - 0.3) < 1e-9,
+          "linear: 3 contracts x ctVal 0.1 -> 0.3 ETH")
     check(sol.get("stop_loss") == 165 and sol.get("take_profit") is None, "SL from position closeOrderAlgo")
     check(eth.get("side") == "long" and eth.get("stop_loss") == 2800 and eth.get("take_profit") == 3600,
           "long/short mode + SL/TP from conditional algo order")
@@ -149,6 +197,10 @@ def okx_mapping(fetch_data):
     check(len(ords) == 1 and ords[0]["symbol"] == "BTC_USDT" and ords[0]["side"] == "long",
           "limit order kept, market order dropped")
     check(abs(ords[0]["distance_pct"] - 5.0) < 1e-9, "distance_pct from ticker last (95000 vs 100000 -> 5%)")
+    check(abs(ords[0]["size"] - 0.02) < 1e-12 and ords[0]["contracts"] == 2, "order: 2 contracts x 0.01 -> 0.02 BTC")
+    check(ords[0]["stop_loss"] == 90000 and ords[0]["take_profit"] == 110000, "order SL/TP from attachAlgoOrds")
+    q, u = fetch_data.to_coins(5, ("inverse", 100), 50000)
+    check(u == "coin" and abs(q - 0.01) < 1e-12, "inverse: 5 x 100 USD at 50000 -> 0.01 BTC-equivalent")
 
     path, h = next(c for c in calls if c[0].startswith("/api/v5/trade/orders-pending"))
     exp = base64.b64encode(hmac.new(b"s", f"{h['OK-ACCESS-TIMESTAMP']}GET{path}".encode(),
@@ -212,7 +264,7 @@ def serve_check():
     try:
         st, ct, body = get(base + "/viewer.html")
         check(st == 200 and "text/html" in ct, "/viewer.html -> 200 text/html")
-        for el in ('id="src"', 'id="snap"', 'id="fetch"', 'id="auto"', 'id="ivl"'):
+        for el in ('id="src"', 'id="snap"', 'id="fetch"', 'id="auto"', 'id="ivl"', 'id="rbP"', 'id="rbE"'):
             check(el.encode() in body, f"viewer has {el}")
         st, ct, body = get(base + "/data.json?t=1")
         check(st == 200 and "json" in ct, "/data.json -> 200 application/json")

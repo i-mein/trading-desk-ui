@@ -17,6 +17,21 @@ def pct_dist(price, mark):
     return None if not price or not mark else abs(price - mark) / mark * 100
 
 
+def to_coins(contracts, spec, price=None):
+    """Convert an exchange size in contracts to base-coin quantity, so the viewer can
+    compute risk in USD. spec = ("linear" | "inverse", coins-or-USD per contract).
+    Inverse contracts are worth a fixed USD amount: coin-equivalent = USD / price.
+    Returns (size, size_unit); falls back to raw contracts when the spec is unknown."""
+    if contracts is None:
+        return None, "coin"
+    if not spec or not spec[1]:
+        return contracts, "contracts"
+    kind, val = spec
+    if kind == "inverse":
+        return (contracts * val / price, "coin") if price else (contracts, "contracts")
+    return contracts * val, "coin"
+
+
 # ---------------------------------------------------------------- BloFin
 class BloFin:
     def __init__(self):
@@ -51,6 +66,9 @@ class BloFin:
         orders = self._get("/api/v1/trade/orders-pending")
         tpsl = self._get("/api/v1/trade/orders-tpsl-pending")
         tickers = {t["instId"]: f(t["last"]) for t in self._get("/api/v1/market/tickers", private=False)}
+        # BloFin sizes are in contracts; contractValue = coins per contract
+        specs = {i["instId"]: ("linear", f(i.get("contractValue")))
+                 for i in self._get("/api/v1/market/instruments", private=False)}
 
         # SL/TP: use the position-attached TPSL orders when present
         sl_tp = {}
@@ -66,8 +84,10 @@ class BloFin:
             net = p.get("positionSide", "net")
             side = p.get("positionSide") if net in ("long", "short") else ("long" if size > 0 else "short")
             s = sl_tp.get(p["instId"], {})
+            qty, unit = to_coins(abs(size), specs.get(p["instId"]))
             out_pos.append({
-                "symbol": p["instId"].replace("-", "_"), "side": side, "size": abs(size),
+                "symbol": p["instId"].replace("-", "_"), "side": side, "size": qty, "size_unit": unit,
+                "contracts": abs(size),
                 "entry_price": f(p.get("averagePrice")), "mark_price": f(p.get("markPrice")),
                 "stop_loss": s.get("sl"), "take_profit": s.get("tp"),
                 "liquidation_price": f(p.get("liquidationPrice")),
@@ -79,11 +99,14 @@ class BloFin:
             px = f(o.get("price"))
             if not px: continue
             mark = tickers.get(o["instId"])
+            qty, unit = to_coins(f(o.get("size")), specs.get(o["instId"]))
             out_orders.append({
                 "symbol": o["instId"].replace("-", "_"),
                 "side": "long" if o["side"] == "buy" else "short",
                 "order_type": o.get("orderType", "limit"), "limit_price": px,
-                "size": f(o.get("size")), "reduce_only": o.get("reduceOnly") == "true",
+                "size": qty, "size_unit": unit, "contracts": f(o.get("size")),
+                "reduce_only": o.get("reduceOnly") == "true",
+                "stop_loss": f(o.get("slTriggerPrice")), "take_profit": f(o.get("tpTriggerPrice")),
                 "mark_price": mark, "distance_pct": pct_dist(px, mark),
             })
         det = bal.get("details", []) if isinstance(bal, dict) else bal
@@ -139,6 +162,10 @@ class OKX:
                  for o in self._get("/api/v5/trade/orders-algo-pending", {"instType": t, "ordType": k})]
         tickers = {t["instId"]: f(t.get("last")) for it in self.INST_TYPES
                    for t in self._get("/api/v5/market/tickers", {"instType": it}, private=False)}
+        # OKX sizes are in contracts: ctVal x ctMult coins (linear) or USD (inverse) each
+        specs = {i["instId"]: (i.get("ctType") or "linear", (f(i.get("ctVal")) or 0) * (f(i.get("ctMult")) or 1))
+                 for it in self.INST_TYPES
+                 for i in self._get("/api/v5/public/instruments", {"instType": it}, private=False)}
 
         # SL/TP per (instId, posSide): pending conditional/oco algos, overridden by
         # TP/SL attached to the position itself (closeOrderAlgo)
@@ -158,9 +185,10 @@ class OKX:
             for a in p.get("closeOrderAlgo") or []:
                 if f(a.get("slTriggerPx")): s["sl"] = f(a["slTriggerPx"])
                 if f(a.get("tpTriggerPx")): s["tp"] = f(a["tpTriggerPx"])
+            qty, unit = to_coins(abs(size), specs.get(p["instId"]), f(p.get("avgPx")))
             out_pos.append({
-                "symbol": self.sym(p["instId"]), "side": side, "size": abs(size),  # size in contracts
-                "entry_price": f(p.get("avgPx")), "mark_price": f(p.get("markPx")) or tickers.get(p["instId"]),
+                "symbol": self.sym(p["instId"]), "side": side, "size": qty, "size_unit": unit,
+                "contracts": abs(size), "entry_price": f(p.get("avgPx")), "mark_price": f(p.get("markPx")) or tickers.get(p["instId"]),
                 "stop_loss": s.get("sl"), "take_profit": s.get("tp"),
                 "liquidation_price": f(p.get("liqPx")),
                 "leverage": f(p.get("lever")), "margin_mode": p.get("mgnMode"),
@@ -171,11 +199,18 @@ class OKX:
             px = f(o.get("px"))
             if not px: continue  # market orders have no price
             mark = tickers.get(o["instId"])
+            qty, unit = to_coins(f(o.get("sz")), specs.get(o["instId"]), px)
+            # TP/SL attached to the order (applied once it fills)
+            att = (o.get("attachAlgoOrds") or [{}])[0]
+            sl = f(att.get("slTriggerPx")) or f(o.get("slTriggerPx"))
+            tp = f(att.get("tpTriggerPx")) or f(o.get("tpTriggerPx"))
             out_orders.append({
                 "symbol": self.sym(o["instId"]),
                 "side": "long" if o["side"] == "buy" else "short",
                 "order_type": o.get("ordType", "limit"), "limit_price": px,
-                "size": f(o.get("sz")), "reduce_only": o.get("reduceOnly") == "true",
+                "size": qty, "size_unit": unit, "contracts": f(o.get("sz")),
+                "reduce_only": o.get("reduceOnly") == "true",
+                "stop_loss": sl, "take_profit": tp,
                 "mark_price": mark, "distance_pct": pct_dist(px, mark),
             })
         stables = [d for d in bal.get("details", []) if d.get("ccy") in ("USDT", "USDC", "USD")]
@@ -219,6 +254,7 @@ class Hyperliquid:
             s = tpsl.get(p["coin"], {})
             out_pos.append({
                 "symbol": f"{p['coin']}_USDC", "side": "long" if szi > 0 else "short", "size": abs(szi),
+                "size_unit": "coin",
                 "entry_price": f(p.get("entryPx")), "mark_price": mids.get(p["coin"]),
                 "stop_loss": s.get("sl"), "take_profit": s.get("tp"),
                 "liquidation_price": f(p.get("liquidationPx")),
@@ -231,7 +267,7 @@ class Hyperliquid:
             out_orders.append({
                 "symbol": f"{o['coin']}_USDC", "side": "long" if o["side"] == "B" else "short",
                 "order_type": o.get("orderType", "Limit"), "limit_price": px, "size": f(o["sz"]),
-                "reduce_only": False, "mark_price": mark, "distance_pct": pct_dist(px, mark)})
+                "size_unit": "coin", "reduce_only": False, "stop_loss": None, "take_profit": None, "mark_price": mark, "distance_pct": pct_dist(px, mark)})
         return {"id": "hyperliquid", "name": "Hyperliquid", "currency": "USDC",
                 "equity": f(ms["accountValue"], 0.0), "available_balance": f(st.get("withdrawable"), 0.0),
                 "unrealized_pnl": sum(p["unrealized_pnl"] for p in out_pos),

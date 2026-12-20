@@ -102,10 +102,27 @@ Stop the server with **Ctrl+C** in its terminal.
   server restarts; set defaults with `AUTO_FETCH` and `REFRESH_SECONDS`.
 - With no exchange configured in `.env`, **Fetch now** and **Auto** are disabled, so
   `data.json` is never overwritten with empty data.
+- **Risk % of: Portfolio | Per exchange** (above the positions list, remembered by the
+  browser): what the risk percentages are measured against: the equity of all accounts
+  together, or the equity of the exchange the position is on.
 - **Save snapshot**: copies the selected source to
   `data/snapshots/snapshot_YYYYMMDDTHHMMSSZ.json` (UTC) and adds it to the Source list.
 
 To look at the example data only, run `serve.py` and pick *Sample*.
+
+### What the numbers mean
+
+| Where | Number | Meaning |
+|---|---|---|
+| Open positions | **Risk** | Loss if the stop loss is hit, from your entry: `size × \|entry − SL\|`. *Risk-free* when the SL is already past entry in profit; *No SL* when none is set. |
+| Closest to fill | **% to fill** | How far the price must move to reach your limit: `\|limit − price\| / price`. Not related to your balance. |
+| Closest to fill | **Risk** | Loss if the order fills and its attached SL is hit. Without an SL, the order's size as a % of balance. Reduce-only orders add no risk. |
+| Cards | **Risk at SL** | Sum of all open positions' risk (positions without SL are not counted and are flagged), plus the extra risk if all limits that have an SL fill. |
+
+USDT, USDC and USD balances are treated as equal. BloFin and OKX report sizes in
+contracts; the fetcher converts them to coins using each market's contract size. If a
+market's contract size is unknown, the position shows "risk n/a". Order SLs are read
+from BloFin and OKX (TP/SL attached to the order); Hyperliquid orders show size only.
 
 Server endpoints (local only): `GET /sources`, `GET /data.json?source=live|sample|snapshot:<file>`,
 `POST /snapshot?source=<id>`, `POST /fetch`, `GET /status`, `POST /auto?enabled=0|1&interval=<s>`.
