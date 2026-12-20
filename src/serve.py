@@ -7,6 +7,11 @@ Routes:
   GET  /data.json?source=<id>        -> live (default) | sample | snapshot file
   POST /snapshot?source=<id>         -> copy that source to $SNAPSHOT_DIR/snapshot_<UTC>.json
   POST /fetch                        -> run src/fetch_data.py once (writes the live file)
+  GET  /status                       -> auto-fetch state, last fetch result, configured exchanges
+  POST /auto?enabled=0|1&interval=<s> -> turn the built-in auto-fetch on/off, change its interval
+
+The server runs fetch_data.py itself every $REFRESH_SECONDS while auto-fetch is on
+(default on when at least one exchange is configured), so no second terminal is needed.
 
 Source ids: "live" ($OUTPUT_FILE), "sample" (assets/sample.json),
 "snapshot:<file name>" (a file in $SNAPSHOT_DIR).
@@ -20,11 +25,14 @@ import socketserver
 import subprocess
 import sys
 import threading
+import time
 from datetime import datetime, timezone
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
 from dotenv import load_dotenv
+
+import fetch_data  # same folder; only used to list configured exchanges
 
 ROOT = Path(__file__).resolve().parent.parent
 load_dotenv(ROOT / ".env")
@@ -35,7 +43,7 @@ VIEWER = ROOT / "artifacts" / "viewer.html"
 SAMPLE = ROOT / "assets" / "sample.json"
 FETCH_SCRIPT = ROOT / "src" / "fetch_data.py"
 FETCH_TIMEOUT = int(os.getenv("FETCH_TIMEOUT", 120))
-fetch_lock = threading.Lock()
+MIN_INTERVAL, MAX_INTERVAL = 5, 3600
 SNAP_RE = re.compile(r"^snapshot_\d{8}T\d{6}Z(-\d+)?\.json$")
 
 
@@ -94,20 +102,85 @@ def save_snapshot(source: str) -> str:
     return dest.name
 
 
-def run_fetch():
-    """Run fetch_data.py once with the same interpreter. Returns (http code, result dict)."""
-    if not fetch_lock.acquire(blocking=False):
-        return 409, {"ok": False, "error": "a fetch is already running"}
-    try:
-        r = subprocess.run([sys.executable, str(FETCH_SCRIPT)], cwd=ROOT, capture_output=True,
-                           text=True, timeout=FETCH_TIMEOUT)
-        res = {"ok": r.returncode == 0, "returncode": r.returncode,
-               "stdout": r.stdout[-4000:], "stderr": r.stderr[-4000:]}
-        return (200 if res["ok"] else 500), res
-    except subprocess.TimeoutExpired:
-        return 504, {"ok": False, "error": f"fetch_data.py timed out after {FETCH_TIMEOUT}s"}
-    finally:
-        fetch_lock.release()
+def _now():
+    return datetime.now(timezone.utc).isoformat(timespec="seconds")
+
+
+class Fetcher:
+    """Runs fetch_data.py as a subprocess, on demand (Fetch now) and on a timer (auto-fetch).
+    One fetch at a time; the last result is kept for /status."""
+
+    def __init__(self):
+        self.lock = threading.Lock()       # held while a fetch runs
+        self.state_lock = threading.Lock()  # guards the fields below
+        self.wake = threading.Event()
+        self.interval = min(max(int(os.getenv("REFRESH_SECONDS", 15)), MIN_INTERVAL), MAX_INTERVAL)
+        want = os.getenv("AUTO_FETCH", "1").lower() not in ("0", "false", "no")
+        self.auto = want and bool(fetch_data.configured())
+        self.last = None  # {"at", "ok", "code", "error", "log"}
+        self.next_at = time.time()  # first auto run right after start
+
+    def status(self):
+        with self.state_lock:
+            return {"auto": self.auto, "interval": self.interval, "running": self.lock.locked(),
+                    "configured": fetch_data.configured(), "last": self.last,
+                    "next_in": max(0, round(self.next_at - time.time())) if self.auto else None}
+
+    def set_auto(self, enabled=None, interval=None):
+        with self.state_lock:
+            if interval is not None:
+                self.interval = min(max(int(interval), MIN_INTERVAL), MAX_INTERVAL)
+            if enabled is not None:
+                if enabled and not fetch_data.configured():
+                    raise ValueError("no exchange configured in .env")
+                self.auto = bool(enabled)
+            self.next_at = time.time() + (0 if enabled else self.interval)
+        self.wake.set()
+
+    def run(self):
+        """Run one fetch. Returns (http code, result dict)."""
+        if not fetch_data.configured():
+            return 400, {"ok": False, "error": "no exchange configured in .env: nothing fetched, "
+                                               "live data left unchanged"}
+        if not self.lock.acquire(blocking=False):
+            return 409, {"ok": False, "error": "a fetch is already running"}
+        try:
+            r = subprocess.run([sys.executable, str(FETCH_SCRIPT)], cwd=ROOT, capture_output=True,
+                               text=True, timeout=FETCH_TIMEOUT)
+            log = [l for l in (r.stderr + r.stdout).splitlines() if l.strip()][-20:]
+            errors = [l for l in log if l.startswith("[error]")]
+            res = {"ok": r.returncode == 0, "returncode": r.returncode, "log": log,
+                   "error": None if r.returncode == 0 else (log[-1] if log else f"exit {r.returncode}"),
+                   "exchange_errors": errors}
+            code = 200 if res["ok"] else 500
+        except subprocess.TimeoutExpired:
+            res = {"ok": False, "error": f"fetch_data.py timed out after {FETCH_TIMEOUT}s", "log": [],
+                   "exchange_errors": []}
+            code = 504
+        finally:
+            self.lock.release()
+        with self.state_lock:
+            self.last = {"at": _now(), "ok": res["ok"] and not res["exchange_errors"],
+                         "code": code, "error": res["error"] or "; ".join(res["exchange_errors"]) or None,
+                         "log": res["log"]}
+            self.next_at = time.time() + self.interval
+        return code, res
+
+    def loop(self):
+        while True:
+            with self.state_lock:
+                due = self.auto and time.time() >= self.next_at
+                wait = max(0.5, self.next_at - time.time()) if self.auto else None
+            if due:
+                code, res = self.run()
+                print(f"[auto] fetch -> {code}" + (f" ({res.get('error')})" if code != 200 else ""),
+                      file=sys.stderr, flush=True)
+                continue
+            self.wake.wait(wait)
+            self.wake.clear()
+
+
+fetcher = Fetcher()
 
 
 class Handler(http.server.BaseHTTPRequestHandler):
@@ -131,6 +204,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
             return self._send(200, VIEWER.read_bytes(), "text/html; charset=utf-8")
         if route == "/sources":
             return self._json(200, list_sources())
+        if route == "/status":
+            return self._json(200, fetcher.status())
         if route == "/data.json":
             path = resolve(self._source())
             if path is not None and path.is_file():
@@ -140,9 +215,19 @@ class Handler(http.server.BaseHTTPRequestHandler):
     def do_POST(self):
         route = urlsplit(self.path).path
         if route == "/fetch":
-            code, res = run_fetch()
+            code, res = fetcher.run()
             print(f"[serve] fetch -> {code}", file=sys.stderr)
             return self._json(code, res)
+        if route == "/auto":
+            q = parse_qs(urlsplit(self.path).query)
+            try:
+                en = q.get("enabled", [None])[0]
+                iv = q.get("interval", [None])[0]
+                fetcher.set_auto(None if en is None else en in ("1", "true"),
+                                 None if iv is None else int(iv))
+            except ValueError as e:
+                return self._json(400, {"error": str(e)})
+            return self._json(200, fetcher.status())
         if route != "/snapshot":
             return self.send_error(404)
         try:
@@ -161,8 +246,15 @@ class Handler(http.server.BaseHTTPRequestHandler):
 def main():
     socketserver.ThreadingTCPServer.allow_reuse_address = True
     socketserver.ThreadingTCPServer.daemon_threads = True
+    threading.Thread(target=fetcher.loop, name="auto-fetch", daemon=True).start()
     with socketserver.ThreadingTCPServer((HOST, PORT), Handler) as s:
         print(f"Open http://{HOST}:{PORT}/viewer.html  (live data: {data_file()})", flush=True)
+        st = fetcher.status()
+        if not st["configured"]:
+            print("No exchange configured in .env: auto-fetch off, Fetch now disabled.", flush=True)
+        else:
+            print(f"Exchanges: {', '.join(st['configured'])} · auto-fetch "
+                  f"{'every ' + str(st['interval']) + 's' if st['auto'] else 'off'}", flush=True)
         s.serve_forever()
 
 

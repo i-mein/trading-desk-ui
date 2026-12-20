@@ -257,9 +257,17 @@ class GMGN:
 
 
 # ------------------------------------------------------------------ main
+SOURCES = (BloFin, OKX, Hyperliquid, GMGN)
+
+
+def configured():
+    """Names of the sources that have credentials in the environment."""
+    return [cls.__name__ for cls in SOURCES if cls().enabled()]
+
+
 def build():
     accounts, positions, orders = [], [], []
-    for cls in (BloFin, OKX, Hyperliquid, GMGN):
+    for cls in SOURCES:
         src = cls(); name = cls.__name__.lower()
         if not src.enabled():
             print(f"[skip] {name}: not configured", file=sys.stderr); continue

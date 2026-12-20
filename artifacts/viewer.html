@@ -24,6 +24,10 @@ h2{font-size:16px;margin:28px 0 2px}.sub{color:var(--mut);font-size:12px;margin-
 select,button{background:var(--card);color:var(--tx);border:1px solid var(--line);border-radius:6px;padding:5px 10px;font:inherit;font-size:13px}
 button{cursor:pointer}button:hover{border-color:#3a3a3e}button:disabled{opacity:.5;cursor:wait}
 .ctl{display:flex;flex-wrap:wrap;align-items:center;gap:6px}
+.auto{display:inline-flex;align-items:center;gap:4px;font-size:13px;color:var(--mut);cursor:pointer}
+.auto input{accent-color:var(--g);margin:0}
+.fstat{font-size:12px;color:var(--mut);margin-top:6px}.fstat .dot{display:inline-block;width:7px;height:7px;border-radius:50%;background:var(--mut);margin-right:6px;vertical-align:middle}
+.fstat .dot.on{background:var(--g)}.fstat .dot.bad{background:var(--r)}.fstat .dot.run{background:#e0b341}
 .msg{font-size:12px;margin-top:6px;min-height:16px}.msg.ok{color:var(--g)}.msg.bad{color:var(--r)}
 .srcnote{font-size:11px;padding:1px 6px;border-radius:4px;background:#2b2412;color:#e0b341;margin-left:8px;vertical-align:middle}
 @media(max-width:700px){.row{grid-template-columns:1fr}}
@@ -33,9 +37,11 @@ button{cursor:pointer}button:hover{border-color:#3a3a3e}button:disabled{opacity:
 <select id="ex" title="Exchange filter"><option value="all">All exchanges</option></select>
 <button id="rf" title="Reload the selected source">Refresh</button>
 <button id="fetch" title="Run fetch_data.py now and reload live data">Fetch now</button>
+<label class="auto" title="Let the server run fetch_data.py on a timer"><input type="checkbox" id="auto"> Auto</label>
+<select id="ivl" title="Auto-fetch interval"><option value="15">15 s</option><option value="30">30 s</option><option value="60">1 min</option><option value="120">2 min</option><option value="300">5 min</option></select>
 <button id="snap" title="Save the selected source as a timestamped snapshot">Save snapshot</button>
 <span class="mut" id="stamp"></span></div></div>
-<div class="msg" id="msg"></div>
+<div class="fstat" id="fstat"></div><div class="msg" id="msg"></div>
 <div id="errs"></div><div class="cards" id="cards"></div>
 <h2>Open positions</h2><div class="sub" id="psub"></div><div id="pos"></div>
 <h2>Closest to fill</h2><div class="sub" id="osub"></div><div id="ord"></div>
@@ -115,16 +121,48 @@ $("snap").onclick=async()=>{
     await loadSources();say(`Saved ${j.name}`);
   }catch(e){say("Snapshot failed: "+e.message,false)}finally{b.disabled=false}
 };
+let ST=null;
+const ago=iso=>{const s=Math.max(0,Math.round((Date.now()-new Date(iso))/1000));return s<90?s+"s ago":Math.round(s/60)+" min ago"};
+function showStatus(){
+  if(!ST)return;
+  const none=!ST.configured.length;
+  $("fetch").disabled=none||ST.running;$("auto").disabled=none;$("auto").checked=ST.auto;
+  if(![...$("ivl").options].some(o=>+o.value===ST.interval))$("ivl").add(new Option(ST.interval+" s",ST.interval));
+  $("ivl").value=String(ST.interval);
+  const L=ST.last,parts=[];
+  let cls=ST.auto?"on":"";
+  if(none)parts.push("No exchange configured in .env · add keys and restart serve.py");
+  else{
+    parts.push(ST.configured.join(", "));
+    parts.push(ST.auto?`auto-fetch every ${ST.interval}s`+(ST.next_in!=null&&!ST.running?` · next in ${ST.next_in}s`:""):"auto-fetch off");
+  }
+  if(ST.running){parts.push("fetching…");cls="run"}
+  else if(L){parts.push(`last fetch ${ago(L.at)} `+(L.ok?"ok":"failed: "+(L.error||"")));if(!L.ok)cls="bad"}
+  $("fstat").innerHTML=`<span class="dot ${cls}"></span>`+esc(parts.join(" · "));
+}
+async function loadStatus(){
+  try{const r=await fetch("status?t="+Date.now(),{cache:"no-store"});if(!r.ok)throw 0;
+    const prev=ST?.last?.at;ST=await r.json();showStatus();
+    if(prev&&ST.last&&ST.last.at!==prev&&$("src").value==="live")load();  // new auto-fetch landed
+  }
+  catch(e){$("fetch").disabled=$("auto").disabled=$("ivl").disabled=true;$("fstat").textContent="Fetching from the UI needs src/serve.py"}
+}
 $("fetch").onclick=async()=>{
   const b=$("fetch");b.disabled=true;b.textContent="Fetching…";
   try{const [r,j]=await post("fetch");
-    const log=((j.stderr||"")+(j.stdout||"")).trim().split("\n").filter(Boolean);
-    if(!r.ok)throw new Error(j.error||log.slice(-1)[0]||r.status);
+    if(!r.ok)throw new Error(j.error||r.status);
     $("src").value="live";await load();
-    const skips=log.filter(l=>l.startsWith("[skip]")||l.startsWith("[error]"));
-    say("Fetched live data"+(skips.length?" · "+skips.join(" · "):""),!log.some(l=>l.startsWith("[error]")));
-  }catch(e){say("Fetch failed: "+e.message,false)}finally{b.disabled=false;b.textContent="Fetch now"}
+    const notes=(j.log||[]).filter(l=>l.startsWith("[skip]")||l.startsWith("[error]"));
+    say("Fetched live data"+(notes.length?" · "+notes.join(" · "):""),!(j.exchange_errors||[]).length);
+  }catch(e){say("Fetch failed: "+e.message,false)}finally{b.textContent="Fetch now";await loadStatus()}
 };
+async function setAuto(q){
+  try{const [r,j]=await post("auto?"+q);if(!r.ok)throw new Error(j.error||r.status);ST=j;showStatus()}
+  catch(e){say("Auto-fetch: "+e.message,false);loadStatus()}
+}
+$("auto").onchange=()=>setAuto("enabled="+($("auto").checked?1:0)+"&interval="+$("ivl").value);
+$("ivl").onchange=()=>setAuto("interval="+$("ivl").value);
 $("src").onchange=load;$("ex").onchange=()=>D&&render();$("rf").onclick=async()=>{await loadSources();load()};
-loadSources().then(load);setInterval(load,POLL_MS);
+loadSources().then(load);loadStatus();
+setInterval(load,POLL_MS);setInterval(loadStatus,5000);
 </script></body></html>

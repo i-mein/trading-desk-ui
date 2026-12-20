@@ -4,7 +4,8 @@
 1. Validates the example assets/sample.json against the schema the viewer expects.
 2. Runs fetch_data.build() with every source disabled and network blocked.
 3. Starts serve.py on a free port (temp live file + temp snapshot dir) and checks
-   /viewer.html, /data.json, /sources, POST /snapshot and POST /fetch.
+   /viewer.html, /data.json, /sources, POST /snapshot, POST /fetch, /status and the
+   built-in auto-fetch (via a local GMGN JSON file, so still no network).
 
 Run:  uv run python scripts/smoke_test.py
 """
@@ -181,28 +182,37 @@ def post(url):
         return e.code, json.loads(e.read() or b"{}")
 
 
-def serve_check():
+def start_server(tmp, **extra):
+    """Start serve.py on a free port with a temp live file and snapshot dir, all
+    exchange credentials blanked (no network). Returns (process, base url)."""
     port = free_port()
-    print(f"[serve] serve.py on :{port} (temp live file + temp snapshot dir)")
+    env = {**os.environ, "PORT": str(port), "HOST": "127.0.0.1", "OUTPUT_FILE": str(tmp / "live.json"),
+           "SNAPSHOT_DIR": str(tmp / "snapshots"), **{k: "" for k in CRED_VARS}, **extra}
+    proc = subprocess.Popen([sys.executable, str(ROOT / "src" / "serve.py")], env=env,
+                            stdout=subprocess.DEVNULL, stderr=None if os.getenv("SMOKE_DEBUG") else subprocess.DEVNULL)
+    base = f"http://127.0.0.1:{port}"
+    for _ in range(50):
+        try:
+            get(base + "/"); break
+        except OSError:
+            time.sleep(0.1)
+    return proc, base
+
+
+def status(base):
+    return json.loads(get(base + "/status")[2])
+
+
+def serve_check():
     tmp = Path(tempfile.mkdtemp(prefix="desk-smoke-"))
     live = tmp / "live.json"
     live.write_text(EXAMPLE.read_text())
-    env = {**os.environ, "PORT": str(port), "HOST": "127.0.0.1", "OUTPUT_FILE": str(live),
-           "SNAPSHOT_DIR": str(tmp / "snapshots"),
-           # blank credentials so the /fetch subprocess skips every exchange (no network)
-           **{k: "" for k in CRED_VARS}}
-    proc = subprocess.Popen([sys.executable, str(ROOT / "src" / "serve.py")], env=env,
-                            stdout=subprocess.DEVNULL, stderr=None if os.getenv("SMOKE_DEBUG") else subprocess.DEVNULL)
+    print("[serve] no exchanges configured (temp live file + temp snapshot dir)")
+    proc, base = start_server(tmp)
     try:
-        base = f"http://127.0.0.1:{port}"
-        for _ in range(50):
-            try:
-                get(base + "/"); break
-            except OSError:
-                time.sleep(0.1)
         st, ct, body = get(base + "/viewer.html")
         check(st == 200 and "text/html" in ct, "/viewer.html -> 200 text/html")
-        for el in ('id="src"', 'id="snap"', 'id="fetch"'):
+        for el in ('id="src"', 'id="snap"', 'id="fetch"', 'id="auto"', 'id="ivl"'):
             check(el.encode() in body, f"viewer has {el}")
         st, ct, body = get(base + "/data.json?t=1")
         check(st == 200 and "json" in ct, "/data.json -> 200 application/json")
@@ -224,10 +234,12 @@ def serve_check():
         code2, res2 = post(base + "/snapshot?source=live")
         check(code2 == 201 and res2.get("name") != name, "second snapshot same second gets unique name")
 
+        s0 = status(base)
+        check(s0["configured"] == [] and s0["auto"] is False, "no exchanges -> auto-fetch off")
         code, res = post(base + "/fetch")
-        check(code == 200 and res.get("ok"), f"POST /fetch runs fetch_data.py (rc={res.get('returncode')})")
-        check("[skip] blofin" in res.get("stderr", ""), "fetch skipped unconfigured exchanges")
-        check(json.loads(live.read_text())["accounts"] == [], "fetch rewrote the live file (temp)")
+        check(code == 400 and "no exchange" in res.get("error", ""), "POST /fetch refused (400) with no exchanges")
+        check(json.loads(live.read_text()) == json.loads(EXAMPLE.read_text()), "live file left unchanged")
+        check(post(base + "/auto?enabled=1")[0] == 400, "POST /auto?enabled=1 refused with no exchanges")
 
         for bad in ("/../.env", "/data.json?source=snapshot:../../.env", "/data.json?source=nope"):
             try:
@@ -235,6 +247,41 @@ def serve_check():
             except urllib.error.HTTPError as e:
                 check(e.code == 404, f"{bad} -> 404")
         check(post(base + "/snapshot?source=snapshot:../x.json")[0] == 404, "snapshot of bad source -> 404")
+    finally:
+        proc.terminate(); proc.wait(5)
+
+    # GMGN reads a local JSON file: a configured exchange that needs no network
+    gmgn = tmp / "gmgn.json"
+    sample = json.loads(EXAMPLE.read_text())
+    gmgn.write_text(json.dumps({"account": {"equity": 1234.5, "available_balance": 1000, "unrealized_pnl": 12.5},
+                                "positions": sample["positions"][:1], "limit_orders": sample["limit_orders"][:1]}))
+    print("[serve] GMGN manual file configured, AUTO_FETCH=0")
+    proc, base = start_server(tmp, GMGN_MANUAL_FILE=str(gmgn), AUTO_FETCH="0", REFRESH_SECONDS="5")
+    try:
+        s0 = status(base)
+        check(s0["configured"] == ["GMGN"] and s0["auto"] is False and s0["last"] is None,
+              f"status: configured GMGN, auto off ({s0['configured']}, auto={s0['auto']})")
+        code, res = post(base + "/fetch")
+        d = json.loads(live.read_text())
+        check(code == 200 and res.get("ok"), f"POST /fetch -> 200 (rc={res.get('returncode')})")
+        check([a["id"] for a in d["accounts"]] == ["gmgn"] and d["totals"]["equity"] == 1234.5,
+              "fetch wrote GMGN data to the live file")
+        check(any("[skip] okx" in l for l in res.get("log", [])), "fetch log lists skipped exchanges")
+        last1 = status(base)["last"]
+        check(bool(last1) and last1["ok"], "status.last records the manual fetch")
+
+        code, s1 = post(base + "/auto?enabled=1&interval=5")
+        check(code == 200 and s1["auto"] and s1["interval"] == 5, "POST /auto enables auto-fetch, interval 5s")
+        check(post(base + "/auto?interval=1")[1]["interval"] == 5, "interval clamped to minimum 5s")
+        deadline, last2 = time.time() + 15, None
+        while time.time() < deadline:
+            last2 = status(base)["last"]
+            if last2 and last2["at"] != last1["at"]:
+                break
+            time.sleep(0.5)
+        check(bool(last2) and last2["at"] != last1["at"] and last2["ok"], "auto-fetch ran on its own")
+        code, s2 = post(base + "/auto?enabled=0")
+        check(code == 200 and s2["auto"] is False and s2["next_in"] is None, "POST /auto?enabled=0 stops it")
     finally:
         proc.terminate(); proc.wait(5)
         shutil.rmtree(tmp, ignore_errors=True)
