@@ -1,17 +1,16 @@
-# Futures Desk
+# Futures Trading Desk
 
-A local HTML viewer for a futures trading desk. `src/fetch_data.py` pulls positions,
-limit orders and equity from BloFin, Hyperliquid and GMGN into one JSON file;
-`artifacts/viewer.html` renders it (open positions with SL / entry / mark / TP bars,
-and pending limits sorted by distance to fill), refreshing every 10 s.
+A local HTML viewer for a futures trading desk. `src/fetch_data.py` pulls positions, limit orders and equity from supported exchanges (BloFin, OKX, Hyperliquid, etc.) into one JSON file;
+`artifacts/viewer.html` renders it (open positions with SL / entry / mark / TP bars, and pending limits sorted by distance to fill), refreshing every 10 s.
 
 ```
 src/fetch_data.py      exchanges -> data/data.json
 src/serve.py           serves the viewer + data, snapshot and fetch endpoints on 127.0.0.1
 artifacts/viewer.html  the viewer (static HTML + JS)
-data/data.json         live data (overwritten by fetch_data.py)
-data/sample.json       example data, never overwritten
-data/snapshots/        saved snapshots (git-ignored)
+assets/sample.json     example data (committed, never overwritten)
+data/                  your private data, git-ignored:
+  data.json            live data (overwritten by fetch_data.py)
+  snapshots/           saved snapshots
 scripts/smoke_test.py  offline test, no exchange calls
 ```
 
@@ -27,6 +26,9 @@ cp .env.example .env       # then fill in your keys
 | Variable | Purpose |
 |---|---|
 | `BLOFIN_API_KEY`, `BLOFIN_API_SECRET`, `BLOFIN_PASSPHRASE` | BloFin API key (use a **read-only** key) |
+| `OKX_API_KEY`, `OKX_API_SECRET`, `OKX_PASSPHRASE` | OKX v5 API key, **Read** permission only (SWAP + FUTURES positions, limits, TP/SL) |
+| `OKX_BASE_URL` | `https://www.okx.com` (default); EEA accounts `https://eea.okx.com`, US `https://us.okx.com` |
+| `OKX_DEMO` | `1` to read an OKX demo-trading account |
 | `HYPERLIQUID_ADDRESS` | your wallet address (public data, no key) |
 | `GMGN_MANUAL_FILE` | path to a JSON file with `account`, `positions`, `limit_orders` in the `data.json` shape (GMGN has no public perps API) |
 | `OUTPUT_FILE` | where the fetcher writes and the server reads (default `data/data.json`) |
@@ -35,7 +37,7 @@ cp .env.example .env       # then fill in your keys
 | `SNAPSHOT_DIR` | where **Save snapshot** writes (default `data/snapshots`) |
 | `FETCH_TIMEOUT` | seconds before **Fetch now** gives up (default 120) |
 
-Any exchange left blank is skipped.
+Any exchange left blank is skipped. OKX position sizes are in contracts, not coins.
 
 ## Run
 

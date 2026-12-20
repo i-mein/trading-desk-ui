@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Fetch positions, limit orders and equity from BloFin, Hyperliquid and GMGN
+"""Fetch positions, limit orders and equity from BloFin, OKX, Hyperliquid and GMGN
 and write them to data.json (schema v1) for viewer.html."""
 import base64, hashlib, hmac, json, os, sys, time, uuid
 from datetime import datetime, timezone
@@ -95,6 +95,96 @@ class BloFin:
                 "status": "ok", "error": None}, out_pos, out_orders
 
 
+# ------------------------------------------------------------------- OKX
+class OKX:
+    """OKX v5 REST API. Perpetual swaps and dated futures only (instType SWAP/FUTURES).
+    Use a read-only API key. Docs: https://www.okx.com/docs-v5/en/"""
+    INST_TYPES = ("SWAP", "FUTURES")
+
+    def __init__(self):
+        self.key = os.getenv("OKX_API_KEY")
+        self.secret = os.getenv("OKX_API_SECRET")
+        self.pw = os.getenv("OKX_PASSPHRASE")
+        self.base = os.getenv("OKX_BASE_URL", "https://www.okx.com")  # EEA: https://eea.okx.com, US: https://us.okx.com
+        self.demo = os.getenv("OKX_DEMO", "").lower() in ("1", "true", "yes")
+
+    def enabled(self):
+        return all([self.key, self.secret, self.pw])
+
+    def _get(self, path, params=None, private=True):
+        qs = ("?" + "&".join(f"{k}={v}" for k, v in params.items())) if params else ""
+        path += qs
+        headers = {"x-simulated-trading": "1"} if self.demo else {}
+        if private:
+            ts = datetime.now(timezone.utc).isoformat(timespec="milliseconds").replace("+00:00", "Z")
+            sig = hmac.new(self.secret.encode(), f"{ts}GET{path}".encode(), hashlib.sha256).digest()
+            headers.update({"OK-ACCESS-KEY": self.key, "OK-ACCESS-SIGN": base64.b64encode(sig).decode(),
+                            "OK-ACCESS-TIMESTAMP": ts, "OK-ACCESS-PASSPHRASE": self.pw})
+        r = requests.get(self.base + path, headers=headers, timeout=TIMEOUT)
+        r.raise_for_status()
+        j = r.json()
+        if j.get("code") not in ("0", 0):
+            raise RuntimeError(f"OKX {path}: {j.get('code')} {j.get('msg')}")
+        return j["data"]
+
+    @staticmethod
+    def sym(inst_id):  # BTC-USDT-SWAP -> BTC_USDT, BTC-USD-250328 -> BTC_USD_250328
+        return inst_id.removesuffix("-SWAP").replace("-", "_")
+
+    def fetch(self):
+        bal = self._get("/api/v5/account/balance")[0]
+        pos = [p for p in self._get("/api/v5/account/positions") if p.get("instType") in self.INST_TYPES]
+        orders = [o for t in self.INST_TYPES for o in self._get("/api/v5/trade/orders-pending", {"instType": t})]
+        algos = [o for t in self.INST_TYPES for k in ("conditional", "oco")
+                 for o in self._get("/api/v5/trade/orders-algo-pending", {"instType": t, "ordType": k})]
+        tickers = {t["instId"]: f(t.get("last")) for it in self.INST_TYPES
+                   for t in self._get("/api/v5/market/tickers", {"instType": it}, private=False)}
+
+        # SL/TP per (instId, posSide): pending conditional/oco algos, overridden by
+        # TP/SL attached to the position itself (closeOrderAlgo)
+        sl_tp = {}
+        for o in algos:
+            d = sl_tp.setdefault((o["instId"], o.get("posSide", "net")), {})
+            if f(o.get("slTriggerPx")): d["sl"] = f(o["slTriggerPx"])
+            if f(o.get("tpTriggerPx")): d["tp"] = f(o["tpTriggerPx"])
+
+        out_pos = []
+        for p in pos:
+            size = f(p.get("pos"), 0)
+            if not size: continue
+            ps = p.get("posSide", "net")
+            side = ps if ps in ("long", "short") else ("long" if size > 0 else "short")
+            s = dict(sl_tp.get((p["instId"], ps), {}))
+            for a in p.get("closeOrderAlgo") or []:
+                if f(a.get("slTriggerPx")): s["sl"] = f(a["slTriggerPx"])
+                if f(a.get("tpTriggerPx")): s["tp"] = f(a["tpTriggerPx"])
+            out_pos.append({
+                "symbol": self.sym(p["instId"]), "side": side, "size": abs(size),  # size in contracts
+                "entry_price": f(p.get("avgPx")), "mark_price": f(p.get("markPx")) or tickers.get(p["instId"]),
+                "stop_loss": s.get("sl"), "take_profit": s.get("tp"),
+                "liquidation_price": f(p.get("liqPx")),
+                "leverage": f(p.get("lever")), "margin_mode": p.get("mgnMode"),
+                "unrealized_pnl": f(p.get("upl"), 0.0),
+            })
+        out_orders = []
+        for o in orders:
+            px = f(o.get("px"))
+            if not px: continue  # market orders have no price
+            mark = tickers.get(o["instId"])
+            out_orders.append({
+                "symbol": self.sym(o["instId"]),
+                "side": "long" if o["side"] == "buy" else "short",
+                "order_type": o.get("ordType", "limit"), "limit_price": px,
+                "size": f(o.get("sz")), "reduce_only": o.get("reduceOnly") == "true",
+                "mark_price": mark, "distance_pct": pct_dist(px, mark),
+            })
+        stables = [d for d in bal.get("details", []) if d.get("ccy") in ("USDT", "USDC", "USD")]
+        avail = sum(f(d.get("availEq")) or f(d.get("availBal"), 0) for d in stables)
+        return {"id": "okx", "name": "OKX", "currency": "USD", "equity": f(bal.get("totalEq"), 0.0),
+                "available_balance": avail, "unrealized_pnl": sum(p["unrealized_pnl"] for p in out_pos),
+                "status": "ok", "error": None}, out_pos, out_orders
+
+
 # ----------------------------------------------------------- Hyperliquid
 class Hyperliquid:
     def __init__(self):
@@ -169,7 +259,7 @@ class GMGN:
 # ------------------------------------------------------------------ main
 def build():
     accounts, positions, orders = [], [], []
-    for cls in (BloFin, Hyperliquid, GMGN):
+    for cls in (BloFin, OKX, Hyperliquid, GMGN):
         src = cls(); name = cls.__name__.lower()
         if not src.enabled():
             print(f"[skip] {name}: not configured", file=sys.stderr); continue

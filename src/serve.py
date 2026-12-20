@@ -8,7 +8,7 @@ Routes:
   POST /snapshot?source=<id>         -> copy that source to $SNAPSHOT_DIR/snapshot_<UTC>.json
   POST /fetch                        -> run src/fetch_data.py once (writes the live file)
 
-Source ids: "live" ($OUTPUT_FILE), "sample" (data/sample.json),
+Source ids: "live" ($OUTPUT_FILE), "sample" (assets/sample.json),
 "snapshot:<file name>" (a file in $SNAPSHOT_DIR).
 """
 import http.server
@@ -32,7 +32,7 @@ load_dotenv(ROOT / ".env")
 HOST = os.getenv("HOST", "127.0.0.1")
 PORT = int(os.getenv("PORT", 8000))
 VIEWER = ROOT / "artifacts" / "viewer.html"
-SAMPLE = ROOT / "data" / "sample.json"
+SAMPLE = ROOT / "assets" / "sample.json"
 FETCH_SCRIPT = ROOT / "src" / "fetch_data.py"
 FETCH_TIMEOUT = int(os.getenv("FETCH_TIMEOUT", 120))
 fetch_lock = threading.Lock()

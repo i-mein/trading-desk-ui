@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Offline smoke test: no exchange APIs are called.
 
-1. Validates the example data/sample.json against the schema the viewer expects.
+1. Validates the example assets/sample.json against the schema the viewer expects.
 2. Runs fetch_data.build() with every source disabled and network blocked.
 3. Starts serve.py on a free port (temp live file + temp snapshot dir) and checks
    /viewer.html, /data.json, /sources, POST /snapshot and POST /fetch.
@@ -20,9 +20,11 @@ import urllib.request
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-EXAMPLE = ROOT / "data" / "sample.json"
+EXAMPLE = ROOT / "assets" / "sample.json"
 SAMPLE = EXAMPLE
 failures = []
+CRED_VARS = ("BLOFIN_API_KEY", "BLOFIN_API_SECRET", "BLOFIN_PASSPHRASE", "OKX_API_KEY", "OKX_API_SECRET",
+             "OKX_PASSPHRASE", "HYPERLIQUID_ADDRESS", "GMGN_MANUAL_FILE")
 
 
 def check(cond, msg):
@@ -65,7 +67,7 @@ def validate(d, label):
 
 def offline_build():
     print("[fetch] build() with all sources disabled, network blocked")
-    for k in ("BLOFIN_API_KEY", "BLOFIN_API_SECRET", "BLOFIN_PASSPHRASE", "HYPERLIQUID_ADDRESS", "GMGN_MANUAL_FILE"):
+    for k in CRED_VARS:
         os.environ[k] = ""  # load_dotenv does not override existing vars
     sys.path.insert(0, str(ROOT / "src"))
     import requests
@@ -77,6 +79,86 @@ def offline_build():
     d = fetch_data.build()
     check(d["accounts"] == [] and d["positions"] == [], "no sources -> empty payload, no network")
     validate(d, "build() output")
+    okx_mapping(fetch_data)
+
+
+class FakeResp:
+    def __init__(self, j): self.j = j
+    def raise_for_status(self): pass
+    def json(self): return self.j
+
+
+def okx_mapping(fetch_data):
+    """OKX.fetch() against canned v5 responses (shapes from the OKX v5 docs)."""
+    print("[okx] fetch() with canned API responses")
+    import base64, hashlib, hmac
+    data = {
+        "/api/v5/account/balance": [{"totalEq": "5000.5", "details": [
+            {"ccy": "USDT", "availEq": "3200.25", "availBal": "3100"}, {"ccy": "BTC", "availEq": "0.1"}]}],
+        "/api/v5/account/positions": [
+            {"instType": "SWAP", "instId": "SOL-USDT-SWAP", "posSide": "net", "pos": "-12", "avgPx": "150",
+             "markPx": "140", "liqPx": "190", "lever": "5", "mgnMode": "isolated", "upl": "120.5",
+             "closeOrderAlgo": [{"slTriggerPx": "165", "tpTriggerPx": ""}]},
+            {"instType": "SWAP", "instId": "ETH-USDT-SWAP", "posSide": "long", "pos": "3", "avgPx": "3000",
+             "markPx": "3100", "liqPx": "2500", "lever": "3", "mgnMode": "cross", "upl": "30",
+             "closeOrderAlgo": []},
+            {"instType": "MARGIN", "instId": "BTC-USDT", "posSide": "net", "pos": "1", "avgPx": "1", "upl": "9"},
+            {"instType": "SWAP", "instId": "DOGE-USDT-SWAP", "posSide": "net", "pos": "0", "upl": "0"}],
+        "/api/v5/trade/orders-pending": [
+            {"instId": "BTC-USDT-SWAP", "side": "buy", "ordType": "limit", "px": "95000", "sz": "2",
+             "reduceOnly": "false"},
+            {"instId": "BTC-USDT-SWAP", "side": "sell", "ordType": "market", "px": "", "sz": "1",
+             "reduceOnly": "true"}],
+        "/api/v5/trade/orders-algo-pending": [
+            {"instId": "ETH-USDT-SWAP", "posSide": "long", "slTriggerPx": "2800", "tpTriggerPx": "3600"}],
+        "/api/v5/market/tickers": [{"instId": "BTC-USDT-SWAP", "last": "100000"},
+                                   {"instId": "SOL-USDT-SWAP", "last": "140.1"}],
+    }
+    calls = []
+
+    def fake_get(url, headers=None, timeout=None):
+        path = url.removeprefix("https://www.okx.com")
+        calls.append((path, headers or {}))
+        route = path.split("?")[0]
+        rows = data[route]
+        if route != "/api/v5/account/balance" and "instType=FUTURES" in path:
+            rows = []  # only SWAP data in this fixture
+        if route == "/api/v5/trade/orders-algo-pending" and "ordType=oco" in path:
+            rows = []
+        return FakeResp({"code": "0", "msg": "", "data": rows})
+
+    os.environ.update(OKX_API_KEY="k", OKX_API_SECRET="s", OKX_PASSPHRASE="p", OKX_BASE_URL="https://www.okx.com")
+    fetch_data.requests.get = fake_get
+    try:
+        acc, pos, ords = fetch_data.OKX().fetch()
+    finally:
+        for k in ("OKX_API_KEY", "OKX_API_SECRET", "OKX_PASSPHRASE"):
+            os.environ[k] = ""
+
+    check(acc["id"] == "okx" and acc["equity"] == 5000.5, "account equity from totalEq")
+    check(acc["available_balance"] == 3200.25, "available = stablecoin availEq")
+    by = {p["symbol"]: p for p in pos}
+    check(set(by) == {"SOL_USDT", "ETH_USDT"}, f"SWAP positions only, zero size dropped ({sorted(by)})")
+    sol, eth = by.get("SOL_USDT", {}), by.get("ETH_USDT", {})
+    check(sol.get("side") == "short" and sol.get("size") == 12, "net mode: negative pos -> short, abs size")
+    check(sol.get("stop_loss") == 165 and sol.get("take_profit") is None, "SL from position closeOrderAlgo")
+    check(eth.get("side") == "long" and eth.get("stop_loss") == 2800 and eth.get("take_profit") == 3600,
+          "long/short mode + SL/TP from conditional algo order")
+    check(sol.get("unrealized_pnl") == 120.5 and acc["unrealized_pnl"] == 150.5, "uPnL per position and total")
+    check(len(ords) == 1 and ords[0]["symbol"] == "BTC_USDT" and ords[0]["side"] == "long",
+          "limit order kept, market order dropped")
+    check(abs(ords[0]["distance_pct"] - 5.0) < 1e-9, "distance_pct from ticker last (95000 vs 100000 -> 5%)")
+
+    path, h = next(c for c in calls if c[0].startswith("/api/v5/trade/orders-pending"))
+    exp = base64.b64encode(hmac.new(b"s", f"{h['OK-ACCESS-TIMESTAMP']}GET{path}".encode(),
+                                    hashlib.sha256).digest()).decode()
+    check(h.get("OK-ACCESS-SIGN") == exp, "signature covers timestamp + GET + path with query string")
+    check(h["OK-ACCESS-TIMESTAMP"].endswith("Z") and "." in h["OK-ACCESS-TIMESTAMP"], "ISO ms UTC timestamp")
+    pub = next(c for c in calls if c[0].startswith("/api/v5/market/tickers"))[1]
+    check("OK-ACCESS-KEY" not in pub, "public tickers call is unsigned")
+    validate({"schema_version": 1, "generated_at": "x", "accounts": [acc], "positions":
+              [{**p, "exchange": "okx"} for p in pos], "limit_orders": [{**o, "exchange": "okx"} for o in ords],
+              "totals": {"open_positions": len(pos), "pending_orders": len(ords)}}, "OKX output")
 
 
 def free_port():
@@ -108,8 +190,7 @@ def serve_check():
     env = {**os.environ, "PORT": str(port), "HOST": "127.0.0.1", "OUTPUT_FILE": str(live),
            "SNAPSHOT_DIR": str(tmp / "snapshots"),
            # blank credentials so the /fetch subprocess skips every exchange (no network)
-           "BLOFIN_API_KEY": "", "BLOFIN_API_SECRET": "", "BLOFIN_PASSPHRASE": "",
-           "HYPERLIQUID_ADDRESS": "", "GMGN_MANUAL_FILE": ""}
+           **{k: "" for k in CRED_VARS}}
     proc = subprocess.Popen([sys.executable, str(ROOT / "src" / "serve.py")], env=env,
                             stdout=subprocess.DEVNULL, stderr=None if os.getenv("SMOKE_DEBUG") else subprocess.DEVNULL)
     try:
@@ -130,7 +211,7 @@ def serve_check():
         ids = [s["id"] for s in json.loads(get(base + "/sources")[2])]
         check(ids[:2] == ["live", "sample"], f"/sources lists live + sample ({ids})")
         body = get(base + "/data.json?source=sample")[2]
-        check(json.loads(body) == json.loads(SAMPLE.read_text()), "?source=sample serves data/sample.json")
+        check(json.loads(body) == json.loads(SAMPLE.read_text()), "?source=sample serves assets/sample.json")
 
         code, res = post(base + "/snapshot?source=live")
         name = res.get("name", "")
