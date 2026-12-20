@@ -1,7 +1,10 @@
 # Futures Trading Desk
 
-A local HTML viewer for a futures trading desk. `src/fetch_data.py` pulls positions, limit orders and equity from supported exchanges (BloFin, OKX, Hyperliquid, etc.) into one JSON file;
-`artifacts/viewer.html` renders it (open positions with SL / entry / mark / TP bars, and pending limits sorted by distance to fill), refreshing every 10 s.
+A local HTML viewer for a futures trading desk. `src/fetch_data.py` pulls positions, limit orders and equity from supported exchanges (BloFin, OKX, Hyperliquid, etc.) into one JSON file; `artifacts/viewer.html` renders it (open positions with SL / entry / mark / TP bars, and pending limits sorted by distance to fill), refreshing every 10 s.
+
+![Futures Desk viewer showing the sample data: account cards, open positions with risk and SL / entry / TP bars, and limits closest to fill](assets/viewer.png)
+
+*The viewer with the built-in sample data (`assets/sample.json`), risk shown as % of the whole portfolio.*
 
 ```
 src/fetch_data.py      exchanges -> data/data.json
@@ -90,23 +93,33 @@ Stop the server with **Ctrl+C** in its terminal.
 
 ## Viewer controls
 
-- **Source** dropdown: *Live* (`data.json`, re-read every 10 s), *Sample* (`sample.json`)
-  or any saved snapshot, newest first.
-- **Exchange** dropdown: filter by account.
-- **Refresh**: reload the selected source and the list of snapshots.
-- **Fetch now**: runs `src/fetch_data.py` once, then shows the live data. Exchanges
-  that are skipped or fail are listed under the header.
-- **Auto** + interval: turn the server's auto-fetch on or off and pick how often it
-  runs (15 s – 5 min). The status line under the header shows the configured
-  exchanges, the next run and the result of the last fetch. A change lasts until the
-  server restarts; set defaults with `AUTO_FETCH` and `REFRESH_SECONDS`.
+- **Exchange** dropdown (header): filter by account.
+- **Refresh** (↻ icon): reload the selected source and the list of snapshots.
+- **Settings** (⚙ icon) opens a small menu with:
+  - **Data source**: *Live* (`data.json`, re-read every 10 s), *Sample* (`assets/sample.json`)
+    or any saved snapshot, newest first.
+  - **Fetch now**: runs `src/fetch_data.py` once, then shows the live data. Exchanges
+    that are skipped or fail are listed under the header.
+  - **Auto every** + interval: turn the server's auto-fetch on or off and pick how often it
+    runs (15 s – 5 min). The status line at the bottom of the menu shows the configured
+    exchanges, the next run and the result of the last fetch. A change lasts until the
+    server restarts; set defaults with `AUTO_FETCH` and `REFRESH_SECONDS`.
+- A yellow banner says when you are not looking at fresh live data (sample or snapshot
+  selected, no exchange configured, server unreachable); it turns red when the last
+  fetch or an exchange failed.
 - With no exchange configured in `.env`, **Fetch now** and **Auto** are disabled, so
   `data.json` is never overwritten with empty data.
-- **Risk % of: Portfolio | Per exchange** (above the positions list, remembered by the
+- **Sort by** on each panel: positions by risk, PnL, symbol or exchange; orders by
+  closest to fill, risk if filled, symbol or exchange (remembered by the browser).
+- **SL labels**: positions show *No SL* or *Risk-free*; pending orders show *SL &lt;price&gt;*,
+  *No SL* or *Reduce-only*, and the panel header counts orders without an SL.
+- The layout adapts to tablet and phone widths; the four summary cards always stay on one
+  row (amounts shorten to e.g. `$25.8K` on phones).
+- **Portfolio | Per exchange** toggle (on the Open positions panel, remembered by the
   browser): what the risk percentages are measured against: the equity of all accounts
   together, or the equity of the exchange the position is on.
-- **Save snapshot**: copies the selected source to
-  `data/snapshots/snapshot_YYYYMMDDTHHMMSSZ.json` (UTC) and adds it to the Source list.
+- **Save snapshot** (header): copies the selected source to
+  `data/snapshots/snapshot_YYYYMMDDTHHMMSSZ.json` (UTC) and adds it to the Data source list.
 
 To look at the example data only, run `serve.py` and pick *Sample*.
 
@@ -124,8 +137,12 @@ contracts; the fetcher converts them to coins using each market's contract size.
 market's contract size is unknown, the position shows "risk n/a". Order SLs are read
 from BloFin and OKX (TP/SL attached to the order); Hyperliquid orders show size only.
 
-Server endpoints (local only): `GET /sources`, `GET /data.json?source=live|sample|snapshot:<file>`,
-`POST /snapshot?source=<id>`, `POST /fetch`, `GET /status`, `POST /auto?enabled=0|1&interval=<s>`.
+Server endpoints (local only): 
+- `GET /sources`
+- `GET /data.json?source=live|sample|snapshot:<file>`
+- `POST /snapshot?source=<id>`
+- `POST /fetch`, `GET /status` 
+- `POST /auto?enabled=0|1&interval=<s>`
 
 ## Smoke test (offline)
 
@@ -136,3 +153,7 @@ python scripts/smoke_test.py           # Option B (pip), with .venv activated
 
 The test checks `assets/sample.json` against the schema and runs `fetch_data.build()` with every source disabled and network calls blocked. It then starts the server on a temporary live file and snapshot folder, and checks the viewer, the sources list, snapshots, **Fetch now**, auto-fetch (using a local GMGN file, so no network) and that bad paths return 404. It makes no exchange calls and doesn't
 touch `data/`. Set `SMOKE_DEBUG=1` to see the server log.
+
+## Changelog
+
+See [CHANGELOG.md](CHANGELOG.md) for what changed in each release.

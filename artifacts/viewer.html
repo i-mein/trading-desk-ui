@@ -2,79 +2,224 @@
 <html lang="en"><head><meta charset="utf-8"><title>Futures Desk</title>
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <style>
-:root{--bg:#0f0f10;--card:#161617;--line:#262628;--tx:#f2f2f2;--mut:#8a8a90;--g:#10c27a;--r:#e5534b}
-*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--tx);font:14px/1.4 Inter,system-ui,sans-serif;padding:20px;max-width:1100px;margin:auto}
-h2{font-size:16px;margin:28px 0 2px}.sub{color:var(--mut);font-size:12px;margin-bottom:8px}
-.top{display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px}
-.cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:10px;margin-top:12px}
-.card{background:var(--card);border:1px solid var(--line);border-radius:8px;padding:12px}
-.card .l{color:var(--mut);font-size:12px}.card .v{font-size:20px;font-weight:600}
-.row{display:grid;grid-template-columns:190px 110px 130px 1fr;align-items:center;gap:12px;padding:12px 4px;border-top:1px solid var(--line)}
-.lrow{display:grid;grid-template-columns:1fr 190px 90px;align-items:center;gap:12px;padding:12px 4px;border-top:1px solid var(--line)}
-.sym{font-weight:700}.tag{font-size:11px;font-weight:600;margin-left:6px}.long{color:var(--g)}.short{color:var(--r)}
-.mut{color:var(--mut);font-size:12px}.num{font-weight:600}.pos{color:var(--g)}.neg{color:var(--r)}
-.bar{position:relative;height:6px;background:#262628;border-radius:3px;margin:10px 0 16px}
-.bar .loss{position:absolute;top:0;height:6px;background:#b0302b;border-radius:3px 0 0 3px}
-.bar .gain{position:absolute;top:0;height:6px;background:#17973e;border-radius:0 3px 3px 0}
-.bar .ent{position:absolute;top:-4px;height:14px;border-left:1px dashed #aaa}
-.bar .dot{position:absolute;top:-4px;width:14px;height:14px;border-radius:50%;background:var(--g);transform:translateX(-50%);border:2px solid #0f0f10}
-.bar .sl,.bar .tp{position:absolute;top:12px;font-size:11px;white-space:nowrap}.sl{color:var(--r)}.tp{color:var(--g);right:0}
-.badge{font-size:11px;padding:1px 6px;border-radius:4px;background:#232326;color:var(--mut);margin-left:6px}
-.err{background:#3a1816;border:1px solid #6b2622;padding:8px 12px;border-radius:6px;margin-top:10px}
-select,button{background:var(--card);color:var(--tx);border:1px solid var(--line);border-radius:6px;padding:5px 10px;font:inherit;font-size:13px}
-button{cursor:pointer}button:hover{border-color:#3a3a3e}button:disabled{opacity:.5;cursor:wait}
-.ctl{display:flex;flex-wrap:wrap;align-items:center;gap:6px}
-.auto{display:inline-flex;align-items:center;gap:4px;font-size:13px;color:var(--mut);cursor:pointer}
-.auto input{accent-color:var(--g);margin:0}
-.fstat{font-size:12px;color:var(--mut);margin-top:6px}.fstat .dot{display:inline-block;width:7px;height:7px;border-radius:50%;background:var(--mut);margin-right:6px;vertical-align:middle}
-.fstat .dot.on{background:var(--g)}.fstat .dot.bad{background:var(--r)}.fstat .dot.run{background:#e0b341}
-.msg{font-size:12px;margin-top:6px;min-height:16px}.msg.ok{color:var(--g)}.msg.bad{color:var(--r)}
-.srcnote{font-size:11px;padding:1px 6px;border-radius:4px;background:#2b2412;color:#e0b341;margin-left:8px;vertical-align:middle}
-@media(max-width:700px){.row,.lrow{grid-template-columns:1fr}.lrow .dist{text-align:left}}
-.sechead{display:flex;justify-content:space-between;align-items:flex-end;flex-wrap:wrap;gap:8px}
-.seg{display:inline-flex;align-items:center;gap:6px;font-size:12px;color:var(--mut)}
-.seg button{padding:3px 9px;font-size:12px;border-radius:0}.seg button:first-of-type{border-radius:6px 0 0 6px}
-.seg button:last-of-type{border-radius:0 6px 6px 0;margin-left:-1px}.seg button.on{background:#23332b;border-color:#2e6b4c;color:var(--tx)}
-.risk .num{font-size:13px}.rl{font-size:11px;color:var(--mut);line-height:1.5}.rl b{font-weight:600;color:var(--tx)}
-.dist{text-align:right}.card .x{font-size:12px;color:var(--mut);margin-top:2px}.warn{color:#e0b341}
-</style></head><body>
-<div class="top"><h1 style="margin:0;font-size:20px">Futures Desk<span class="srcnote" id="srcnote" hidden></span></h1>
-<div class="ctl"><select id="src" title="Data source"><option value="live">Live (data.json)</option></select>
-<select id="ex" title="Exchange filter"><option value="all">All exchanges</option></select>
-<button id="rf" title="Reload the selected source">Refresh</button>
-<button id="fetch" title="Run fetch_data.py now and reload live data">Fetch now</button>
-<label class="auto" title="Let the server run fetch_data.py on a timer"><input type="checkbox" id="auto"> Auto</label>
-<select id="ivl" title="Auto-fetch interval"><option value="15">15 s</option><option value="30">30 s</option><option value="60">1 min</option><option value="120">2 min</option><option value="300">5 min</option></select>
-<button id="snap" title="Save the selected source as a timestamped snapshot">Save snapshot</button>
-<span class="mut" id="stamp"></span></div></div>
-<div class="fstat" id="fstat"></div><div class="msg" id="msg"></div>
-<div id="errs"></div><div class="cards" id="cards"></div>
-<div class="sechead"><div><h2>Open positions</h2><div class="sub" id="psub"></div></div>
-<div class="seg" title="What the risk percentages are measured against">Risk % of
-<button id="rbP" data-m="portfolio">Portfolio</button><button id="rbE" data-m="exchange">Per exchange</button></div></div><div id="pos"></div>
-<h2>Closest to fill</h2><div class="sub" id="osub"></div><div id="ord"></div>
+:root{--bg:#0b0d12;--panel:#12151c;--panel2:#171b24;--line:#232836;--line2:#2c3243;--tx:#eef1f6;--mut:#8b93a7;
+  --g:#22c55e;--r:#f05252;--y:#e9b949;--acc:#8b8cf6;--acc2:#6d6ef0;--rad:12px}
+*{box-sizing:border-box}[hidden]{display:none!important}
+body{margin:0;background:var(--bg);color:var(--tx);font:14px/1.45 Inter,system-ui,-apple-system,"Segoe UI",sans-serif;-webkit-font-smoothing:antialiased}
+.wrap{max-width:1480px;margin:0 auto;padding:18px clamp(10px,2.4vw,24px) 40px;display:flex;flex-direction:column;gap:16px}
+button,select{font:inherit;font-size:13px;color:var(--tx);background:var(--panel2);border:1px solid var(--line2);border-radius:8px;padding:7px 12px}
+select{padding-right:28px;appearance:none;background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='6'%3E%3Cpath d='M1 1l4 4 4-4' stroke='%23c4c9d6' fill='none' stroke-width='1.5'/%3E%3C/svg%3E");background-repeat:no-repeat;background-position:right 10px center}
+button{cursor:pointer}button:hover,select:hover{border-color:#3b4257}button:disabled{opacity:.5;cursor:not-allowed}
+.mut{color:var(--mut)}.pos{color:var(--g)}.neg{color:var(--r)}.warn{color:var(--y)}
+
+/* header */
+header{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+.brand{display:flex;align-items:center;gap:12px;min-width:0}
+.brand h1{margin:0;font-size:clamp(20px,2.4vw,26px);font-weight:700;letter-spacing:-.01em;white-space:nowrap}
+.brand .sep{width:1px;height:24px;background:var(--line2)}
+.srcbadge{font-size:11px;font-weight:700;letter-spacing:.04em;text-transform:uppercase;padding:3px 8px;border-radius:6px;background:#3a2f12;color:var(--y);border:1px solid #5c4a1a;white-space:nowrap}
+.hctl{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.hctl .vsep{width:1px;height:24px;background:var(--line2)}
+.stamp{font-size:13px;color:var(--mut);white-space:nowrap}
+.icon{padding:7px;display:inline-grid;place-items:center;background:transparent;border-color:transparent}
+.icon:hover{background:var(--panel2);border-color:var(--line2)}.icon svg{width:18px;height:18px}
+.primary{background:var(--acc);border-color:var(--acc);color:#0b0d12;font-weight:600}.primary:hover{background:#a1a2fa;border-color:#a1a2fa}
+.cfgwrap{position:relative}
+.cfg{position:absolute;right:0;top:calc(100% + 8px);z-index:20;width:320px;background:var(--panel2);border:1px solid var(--line2);border-radius:var(--rad);padding:14px;box-shadow:0 12px 32px #0009;display:flex;flex-direction:column;gap:12px}
+.cfg label.k{font-size:12px;color:var(--mut);display:block;margin-bottom:4px}
+.cfg select{width:100%}.cfg .rowc select{width:auto}.cfg .rowc{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.auto{display:inline-flex;align-items:center;gap:6px;font-size:13px;cursor:pointer}.auto input{accent-color:var(--g);margin:0}
+.fstat{font-size:12px;color:var(--mut);line-height:1.5}.fstat .dot{display:inline-block;width:7px;height:7px;border-radius:50%;background:var(--mut);margin-right:6px;vertical-align:middle}
+.fstat .dot.on{background:var(--g)}.fstat .dot.bad{background:var(--r)}.fstat .dot.run{background:var(--y)}
+.msg{font-size:12px;min-height:0}.msg:empty{display:none}.msg.ok{color:var(--g)}.msg.bad{color:var(--r)}
+
+/* banners */
+.banner{display:flex;align-items:center;gap:10px;padding:10px 16px;border-radius:10px;font-weight:600;font-size:14px;background:#2a2210;border:1px solid #5c4a1a;color:var(--y)}
+.banner.bad{background:#2b1416;border-color:#5e2327;color:#ff8a8a}.banner svg{flex:none;width:18px;height:18px}
+
+/* panels & cards */
+.panel{background:var(--panel);border:1px solid var(--line);border-radius:var(--rad)}
+.cards{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:clamp(6px,1.2vw,16px)}
+.card{padding:clamp(10px,1.6vw,20px) clamp(10px,1.8vw,24px);min-width:0}
+.card .l{color:#c4c9d6;font-size:clamp(11px,1.1vw,15px);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.card .v{font-size:clamp(15px,2.3vw,30px);font-weight:700;letter-spacing:-.01em;margin-top:4px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.card .cmp{display:none}
+.card .x{font-size:clamp(10px,1vw,13px);color:var(--mut);margin-top:2px}.card .x b{color:var(--tx);font-weight:600}
+
+.alloc{display:flex;align-items:center;gap:20px;padding:16px 22px;flex-wrap:wrap}
+.alloc h3{margin:0;font-size:17px;white-space:nowrap}
+.abar{flex:1 1 260px;display:flex;height:16px;border-radius:8px;overflow:hidden;background:var(--line);min-width:160px}
+.abar span{height:100%}
+.legend{display:flex;gap:22px;flex-wrap:wrap;font-size:13px}.legend div{display:flex;align-items:center;gap:8px;white-space:nowrap}
+.sw{width:14px;height:14px;border-radius:4px;flex:none}
+
+.phead{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;padding:14px 20px;border-bottom:1px solid var(--line)}
+.phead .t{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+.phead h2{margin:0;font-size:clamp(18px,1.8vw,22px)}
+.count{font-size:13px;font-weight:700;background:var(--line2);border-radius:6px;padding:2px 8px}
+.ptools{display:flex;align-items:center;gap:14px;flex-wrap:wrap;font-size:13px;color:#c4c9d6}
+.seg{display:inline-flex;border:1px solid var(--line2);border-radius:9px;padding:3px;background:var(--bg);gap:2px}
+.seg button{border:1px solid transparent;background:transparent;padding:5px 14px;border-radius:7px}
+.seg button.on{background:#2a2d52;border-color:var(--acc2);color:#fff}
+.alert{display:inline-flex;align-items:center;gap:8px;font-size:13px;font-weight:600;color:#ff8a8a;border:1px solid #8a2f33;background:#2b1416;border-radius:7px;padding:4px 12px}
+.alert svg{width:15px;height:15px}
+
+/* tables */
+.thead,.trow{display:grid;align-items:center;gap:16px;padding:0 20px}
+.thead{font-size:13px;color:#c4c9d6;padding-top:10px;padding-bottom:10px;border-bottom:1px solid var(--line)}
+.trow{padding-top:12px;padding-bottom:12px;border-bottom:1px solid var(--line)}.trow:last-child{border-bottom:0}
+.trow:hover{background:#151922}
+#pos .thead,#pos .trow{grid-template-columns:minmax(200px,1.5fr) 110px 120px 150px minmax(240px,2.6fr)}
+#ord .thead,#ord .trow{grid-template-columns:minmax(230px,1.6fr) 140px 100px minmax(140px,1.6fr) 175px 76px}
+.r{text-align:right}
+.sym{font-weight:700;font-size:16px;white-space:nowrap}
+.pill{display:inline-block;font-size:11px;font-weight:700;letter-spacing:.03em;padding:2px 7px;border-radius:5px;vertical-align:middle;white-space:nowrap}
+.pill.long{color:var(--g);background:#13301f}.pill.short{color:var(--r);background:#3a1618}
+.ex{display:inline-block;font-size:12px;padding:2px 8px;border-radius:5px;background:var(--line2);color:#d6dae4;white-space:nowrap}
+.lbl{display:inline-block;font-size:12px;font-weight:600;padding:3px 10px;border-radius:6px;border:1px solid;white-space:nowrap}
+.lbl.nosl{color:#ff8a8a;border-color:#a4383d;background:#2b1416}
+.lbl.sl{color:var(--g);border-color:#1f6b3e;background:#11281b}
+.lbl.ro{color:var(--mut);border-color:var(--line2);background:var(--panel2)}
+.lbl.free{color:var(--g);border-color:#1f6b3e;background:#11281b}
+.l1{display:flex;align-items:center;gap:8px;flex-wrap:wrap}.l2{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-top:5px;font-size:13px;color:var(--mut)}
+.kv{font-size:13px;color:var(--mut)}.kv b{color:var(--tx);font-weight:600}
+.big{font-size:17px;font-weight:700}.sm{font-size:12px;color:var(--mut);margin-top:2px}.sm b{color:var(--tx)}
+.lossv{font-weight:700;font-size:15px}
+
+/* price-range bar */
+.pbar{position:relative;height:30px;margin:2px 4px 0}
+.pbar .track{position:absolute;left:0;right:0;top:7px;height:6px;border-radius:3px;background:var(--line2)}
+.pbar .loss,.pbar .gain{position:absolute;top:7px;height:6px}
+.pbar .loss{background:#e5484d}.pbar .gain{background:#22c55e}
+.pbar .ent{position:absolute;top:2px;height:16px;border-left:2px solid #d6dae4}
+.pbar .dot{position:absolute;top:3px;width:14px;height:14px;border-radius:50%;background:var(--g);border:2px solid var(--panel);transform:translateX(-50%)}
+.pbar .dot.dn{background:var(--r)}
+.pbar .tl{position:absolute;top:18px;font-size:12px;white-space:nowrap;color:#c4c9d6}
+.pbar .tl.c{transform:translateX(-50%)}.pbar .tl.lft{transform:translateX(-100%)}
+.pbar .tl.s{color:var(--r);left:0}.pbar .tl.p{color:var(--g);right:0}
+.nobar{font-size:13px;color:var(--mut)}
+
+/* distance-to-fill bar */
+.dbar{height:8px;border-radius:4px;background:var(--line2);overflow:hidden}.dbar span{display:block;height:100%;background:var(--acc);border-radius:4px}
+.dist{font-weight:700;font-size:16px}
+
+.empty{padding:18px 20px;color:var(--mut)}
+
+/* responsive */
+@media(max-width:1100px){
+  #pos .thead,#pos .trow{grid-template-columns:minmax(180px,1.3fr) 100px 110px 140px minmax(200px,2fr)}
+  #ord .thead,#ord .trow{grid-template-columns:minmax(200px,1.5fr) 120px 90px minmax(100px,1.2fr) 165px 70px}
+}
+@media(max-width:900px){
+  .thead{display:none}
+  #pos .trow{grid-template-columns:repeat(3,minmax(0,1fr));gap:10px 16px}
+  #ord .trow{grid-template-columns:repeat(4,minmax(0,1fr));gap:10px 16px}
+  .trow>.c0{grid-column:1/-1}
+  #pos .trow>.c4,#ord .trow>.c3{grid-column:1/-1}
+  #ord .trow>.c3{order:9}
+  .trow>[data-k]::before{content:attr(data-k);display:block;font-size:11px;color:var(--mut);text-transform:uppercase;letter-spacing:.04em;margin-bottom:3px}
+  .r{text-align:left}
+  .hctl{width:100%;position:relative}.hctl .vsep{display:none}
+  .cfgwrap{position:static}.cfg{left:0;right:auto;width:min(360px,100%)}
+}
+@media(max-width:560px){
+  .brand .sep{display:none}
+  #pos .trow,#ord .trow{grid-template-columns:1fr 1fr}
+  .alloc{padding:14px}.legend{gap:12px}
+  .phead{padding:12px 14px}.thead,.trow{padding-left:14px;padding-right:14px}
+  .card .x{display:none}
+  .card .full{display:none}.card .cmp{display:inline}
+  .card .l{white-space:normal;line-height:1.25;min-height:2.5em}
+}
+</style></head><body><div class="wrap">
+
+<header>
+  <div class="brand">
+    <svg width="30" height="26" viewBox="0 0 30 26" aria-hidden="true"><rect x="1" y="15" width="6" height="10" rx="2" fill="#6d6ef0"/><rect x="12" y="8" width="6" height="17" rx="2" fill="#8b8cf6"/><rect x="23" y="1" width="6" height="24" rx="2" fill="#a1a2fa"/></svg>
+    <h1>Futures Desk</h1><span class="sep"></span><span class="srcbadge" id="srcnote" hidden></span>
+  </div>
+  <div class="hctl">
+    <select id="ex" title="Exchange filter"><option value="all">All exchanges</option></select>
+    <span class="vsep"></span>
+    <span class="stamp" id="stamp">Last updated —</span>
+    <button class="icon" id="rf" title="Reload the selected source" aria-label="Refresh"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><path d="M21 3v6h-6"/></svg></button>
+    <div class="cfgwrap">
+      <button class="icon" id="cfgbtn" title="Data source and fetching" aria-label="Settings" aria-expanded="false"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 4.68 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.68a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 19.4 9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg></button>
+      <div class="cfg" id="cfg" hidden>
+        <div><label class="k" for="src">Data source</label><select id="src"><option value="live">Live (data.json)</option></select></div>
+        <div><label class="k">Live data</label><div class="rowc">
+          <button id="fetch" title="Run fetch_data.py now and reload live data">Fetch now</button>
+          <label class="auto" title="Let the server run fetch_data.py on a timer"><input type="checkbox" id="auto"> Auto every</label>
+          <select id="ivl" title="Auto-fetch interval"><option value="15">15 s</option><option value="30">30 s</option><option value="60">1 min</option><option value="120">2 min</option><option value="300">5 min</option></select>
+        </div></div>
+        <div class="fstat" id="fstat"></div>
+      </div>
+    </div>
+    <span class="vsep"></span>
+    <button class="primary" id="snap" title="Save the selected source as a timestamped snapshot">Save snapshot</button>
+  </div>
+</header>
+<div class="msg" id="msg"></div>
+<div id="banner"></div><div id="errs"></div>
+
+<section class="cards" id="cards"></section>
+<section class="panel alloc" id="alloc" hidden></section>
+
+<section class="panel" id="pos">
+  <div class="phead"><div class="t"><h2>Open positions</h2><span class="count" id="pcount">0</span><span id="palert"></span></div>
+    <div class="ptools">
+      <div class="seg" title="What the risk percentages are measured against"><button id="rbP" data-m="portfolio">Portfolio</button><button id="rbE" data-m="exchange">Per exchange</button></div>
+      <label>Sort by <select id="psort"><option value="risk">Risk</option><option value="pnl">Unrealized PnL</option><option value="symbol">Symbol</option><option value="exchange">Exchange</option></select></label>
+    </div></div>
+  <div class="thead"><div>Position</div><div>Entry / Mark</div><div>Unrealized PnL</div><div>Loss at SL</div><div>Price range (SL / Entry / Mark / TP)</div></div>
+  <div id="plist"></div>
+</section>
+
+<section class="panel" id="ord">
+  <div class="phead"><div class="t"><h2>Pending orders</h2><span class="count" id="ocount">0</span><span id="oalert"></span></div>
+    <div class="ptools"><label>Sort by <select id="osort"><option value="fill">Closest to fill</option><option value="risk">Risk if filled</option><option value="symbol">Symbol</option><option value="exchange">Exchange</option></select></label></div></div>
+  <div class="thead"><div>Order</div><div>Type / Limit</div><div>Mark</div><div><span class="sw" style="display:inline-block;width:11px;height:11px;background:var(--acc);vertical-align:-1px;margin-right:6px"></span>Distance to fill</div><div>Stop loss / risk</div><div class="r">Distance</div></div>
+  <div id="olist"></div>
+</section>
+</div>
 <script>
 const DATA_URL="data.json", POLL_MS=10000;
 const $=id=>document.getElementById(id);
-const fmtP=n=>n==null?"–":(n>=1000?n.toLocaleString("en",{maximumFractionDigits:2}):n>=1?+n.toFixed(4):+n.toPrecision(4));
-const fmtM=(n,d=2)=>n==null?"–":n.toLocaleString("en",{minimumFractionDigits:d,maximumFractionDigits:d});
+const fmtP=n=>n==null?"—":(n>=1000?n.toLocaleString("en",{maximumFractionDigits:2}):n>=1?+n.toFixed(4):+n.toPrecision(4));
+const fmtM=(n,d=2)=>n==null?"—":n.toLocaleString("en",{minimumFractionDigits:d,maximumFractionDigits:d});
+const usd=n=>n==null?"—":(n<0?"−":"")+"$"+fmtM(Math.abs(n));
+const sgn=n=>n==null?"—":(n>=0?"+":"−")+"$"+fmtM(Math.abs(n));
+const kfmt=n=>{const a=Math.abs(n);return a>=1e6?(a/1e6).toFixed(2)+"M":a>=1e4?(a/1e3).toFixed(1)+"K":a>=1e3?(a/1e3).toFixed(2)+"K":a.toFixed(0)};
+const dual=(n,signed)=>n==null?"—":`<span class="full">${signed?sgn(n):usd(n)}</span><span class="cmp">${n<0?"−":signed?"+":""}$${kfmt(n)}</span>`;
 const cls=n=>n>=0?"pos":"neg";
 const esc=s=>String(s??"").replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+const symName=s=>esc(String(s??"").split(/[_\-\/]/).filter(Boolean).join(" / "));
+const cap=s=>s?s[0].toUpperCase()+s.slice(1):"";
+const COLORS=["#2fd197","#8b8cf6","#f0a35e","#5fb4f5","#f472b6","#e9b949"];
+const WARN_SVG='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z"/><path d="M12 9v4M12 17h.01"/></svg>';
 let D=null;
 
+// ---- price range: SL — entry — mark — TP
 function bar(p){
-  const {stop_loss:sl,take_profit:tp,entry_price:en,mark_price:mk,side}=p;
-  if(sl==null||tp==null||mk==null)return `<div class="mut">No SL/TP set · mark ${fmtP(mk)}</div>`;
-  const lo=Math.min(sl,tp),hi=Math.max(sl,tp),pc=v=>Math.max(0,Math.min(100,(v-lo)/(hi-lo)*100));
-  const slPos=pc(sl),tpPos=pc(tp),e=pc(en),m=pc(mk);
-  // red zone between SL and entry, green zone between entry and TP
-  const a=Math.min(slPos,e),b=Math.abs(e-slPos),c=Math.min(e,tpPos),d=Math.abs(tpPos-e);
-  return `<div class="bar"><div class="loss" style="left:${a}%;width:${b}%"></div>
-  <div class="gain" style="left:${c}%;width:${d}%"></div><div class="ent" style="left:${e}%"></div>
-  <div class="dot" style="left:${m}%"></div>
-  <span class="sl" style="left:${slPos<50?0:"auto"};right:${slPos<50?"auto":0}">SL ${fmtP(sl)}</span>
-  <span class="${"tp"}" style="${tpPos<50?"left:0;right:auto":""}">TP ${fmtP(tp)}</span></div>`;
+  const {stop_loss:sl,take_profit:tp,entry_price:en,mark_price:mk}=p;
+  if(mk==null||en==null)return `<div class="nobar">No price data</div>`;
+  if(sl==null&&tp==null)return `<div class="nobar"><span class="lbl nosl">No SL</span> <span class="lbl ro">No TP</span> · mark ${fmtP(mk)}</div>`;
+  const pts=[sl,tp,en,mk].filter(v=>v!=null),lo=Math.min(...pts),hi=Math.max(...pts),span=hi-lo||1;
+  const pc=v=>(v-lo)/span*100,e=pc(en),m=pc(mk);
+  let h=`<div class="pbar"><div class="track"></div>`;
+  if(sl!=null){const s=pc(sl);h+=`<div class="loss" style="left:${Math.min(s,e)}%;width:${Math.abs(e-s)}%"></div>`}
+  if(tp!=null){const t=pc(tp);h+=`<div class="gain" style="left:${Math.min(t,e)}%;width:${Math.abs(t-e)}%"></div>`}
+  const up=(p.side==="long")===(mk>=en);
+  h+=`<div class="ent" style="left:${e}%"></div><div class="dot ${up?"":"dn"}" style="left:${m}%"></div>`;
+  // entry / mark labels: push apart when they sit close together
+  const close=Math.abs(e-m)<12,eL=e<=m;
+  const lab=(v,x,side)=>`<span class="tl ${close?(side?"":"lft"):"c"}" style="left:${x}%;${close&&side?"margin-left:4px":close?"margin-left:-4px":""}">${fmtP(v)}</span>`;
+  if(e>8&&e<92)h+=lab(en,e,!eL);
+  if(m>8&&m<92)h+=lab(mk,m,eL);
+  h+=`<span class="tl s">${sl!=null?"SL "+fmtP(sl):"No SL"}</span><span class="tl p">${tp!=null?"TP "+fmtP(tp):"No TP"}</span></div>`;
+  return h;
 }
+
 // ---- risk: loss if the stop loss is hit, measured from entry (positions) or limit (orders)
 let RB=localStorage.getItem("riskBase")==="exchange"?"exchange":"portfolio";
 const accOf=ex=>D.accounts.find(a=>a.id===ex);
@@ -91,57 +236,113 @@ function riskOf(x,px){
   return {pnl,loss:Math.max(0,-pnl),notional};
 }
 const pctOf=(v,ex)=>{const b=base(ex);return b.eq>0?v/b.eq*100:null};
-const fmtPct=v=>v==null?"–":(v<10?v.toFixed(2):v.toFixed(1))+"%";
-function riskCell(r,ex,what){
+const fmtPct=v=>v==null?"—":(v<10?v.toFixed(2):v.toFixed(1))+"%";
+function posRisk(r,ex){
   const b=base(ex);
-  if(r.na)return `<div class="mut">–</div><div class="rl">size in contracts, risk n/a</div>`;
-  if(r.nosl)return `<div class="num neg">No SL</div><div class="rl">${what==="order"?`size <b>${fmtPct(pctOf(r.notional,ex))}</b> of ${esc(b.label)}`:"risk open-ended"}</div>`;
-  if(r.loss===0)return `<div class="num pos">Risk-free</div><div class="rl">SL locks +$${fmtM(r.pnl)}</div>`;
-  return `<div class="num neg">−$${fmtM(r.loss)}</div><div class="rl"><b>${fmtPct(pctOf(r.loss,ex))}</b> of ${esc(b.label)}${what==="order"?" if filled":""}</div>`;
+  if(r.na)return `<div class="mut">—</div><div class="sm">size in contracts, risk n/a</div>`;
+  if(r.nosl)return `<span class="lbl nosl">No SL</span><div class="sm">risk open-ended</div>`;
+  if(r.loss===0)return `<span class="lbl free">Risk-free</span><div class="sm">SL locks ${sgn(r.pnl)}</div>`;
+  return `<div class="lossv neg">${usd(-r.loss)}</div><div class="sm"><b>${fmtPct(pctOf(r.loss,ex))}</b> of ${esc(b.label)}</div>`;
 }
-function heatCard(pos,ord){
-  const add=(m,ex,k,v)=>{(m[ex]??={pos:0,ord:0,nosl:0})[k]+=v};
-  const by={};
-  pos.forEach(p=>{const r=riskOf(p,p.entry_price);if(r.loss)add(by,p.exchange,"pos",r.loss);if(r.nosl)add(by,p.exchange,"nosl",1)});
-  ord.filter(o=>!o.reduce_only).forEach(o=>{const r=riskOf(o,o.limit_price);if(r.loss)add(by,o.exchange,"ord",r.loss)});
-  const tot=Object.values(by).reduce((t,v)=>({pos:t.pos+v.pos,ord:t.ord+v.ord,nosl:t.nosl+v.nosl}),{pos:0,ord:0,nosl:0});
-  const eq=pfEq(),pc=v=>eq>0?fmtPct(v/eq*100):"–";
-  const nosl=tot.nosl?`<div class="x warn">${tot.nosl} position${tot.nosl>1?"s":""} without SL not counted</div>`:"";
-  if(RB==="portfolio")return `<div class="card" title="Sum of losses if every stop loss is hit, from entry"><div class="l">Risk at SL · portfolio</div>
-    <div class="v neg">${pc(tot.pos)}</div><div class="x">−$${fmtM(tot.pos)} open positions</div>
-    <div class="x">+${pc(tot.ord)} if all limits with SL fill</div>${nosl}</div>`;
-  const lines=Object.entries(by).map(([ex,v])=>{const a=accOf(ex),e=a?a.equity:0,q=x=>e>0?fmtPct(x/e*100):"–";
-    return `<div class="x"><b style="color:var(--tx)">${esc(a?a.name:ex)}</b> ${q(v.pos)} <span class="mut">(+${q(v.ord)} pending)</span></div>`}).join("");
-  return `<div class="card" title="Per exchange: losses if every stop loss is hit, as % of that account"><div class="l">Risk at SL · per exchange</div>
-    ${lines||'<div class="x">No risk at SL</div>'}${nosl}</div>`;
+function ordRisk(o){
+  if(o.reduce_only)return `<span class="lbl ro">Reduce-only</span><div class="sm">no new risk</div>`;
+  const r=riskOf(o,o.limit_price),b=base(o.exchange);
+  if(r.na)return `${o.stop_loss!=null?`<span class="lbl sl">SL ${fmtP(o.stop_loss)}</span>`:'<span class="lbl nosl">No SL</span>'}<div class="sm">contracts, risk n/a</div>`;
+  if(r.nosl)return `<span class="lbl nosl">No SL</span><div class="sm" title="Order size as % of ${esc(b.label)}">size <b>${fmtPct(pctOf(r.notional,o.exchange))}</b> of ${esc(b.label)}</div>`;
+  if(r.loss===0)return `<span class="lbl sl">SL ${fmtP(o.stop_loss)}</span><div class="sm">no loss at SL</div>`;
+  return `<span class="lbl sl">SL ${fmtP(o.stop_loss)}</span><div class="sm"><span class="neg">${usd(-r.loss)}</span> · <b>${fmtPct(pctOf(r.loss,o.exchange))}</b> if filled</div>`;
+}
+function riskTotals(pos,ord){
+  const by={},add=(ex,k,v)=>{(by[ex]??={pos:0,ord:0,nosl:0,onosl:0})[k]+=v};
+  pos.forEach(p=>{const r=riskOf(p,p.entry_price);if(r.loss)add(p.exchange,"pos",r.loss);if(r.nosl)add(p.exchange,"nosl",1)});
+  ord.filter(o=>!o.reduce_only).forEach(o=>{const r=riskOf(o,o.limit_price);if(r.loss)add(o.exchange,"ord",r.loss);if(r.nosl)add(o.exchange,"onosl",1)});
+  const tot=Object.values(by).reduce((t,v)=>{for(const k in t)t[k]+=v[k];return t},{pos:0,ord:0,nosl:0,onosl:0});
+  return {by,tot};
+}
+function riskCard(pos,ord){
+  const {by,tot}=riskTotals(pos,ord),eq=pfEq(),pc=v=>eq>0?fmtPct(v/eq*100):"—";
+  const notes=[];
+  if(tot.nosl)notes.push(`<div class="x warn">${tot.nosl} position${tot.nosl>1?"s":""} without SL not counted</div>`);
+  const pend=tot.ord?`<div class="x">+${usd(tot.ord)} (${pc(tot.ord)}) if limits with SL fill</div>`:"";
+  const excl=tot.onosl?`<div class="x">(excludes pending orders without SL)</div>`:"";
+  let body;
+  if(RB==="portfolio")body=`<div class="x"><b>${pc(tot.pos)}</b> of portfolio</div>${pend}`;
+  else body=Object.entries(by).filter(([,v])=>v.pos||v.ord).map(([ex,v])=>{const a=accOf(ex),e=a?a.equity:0,q=x=>e>0?fmtPct(x/e*100):"—";
+    return `<div class="x"><b>${esc(a?a.name:ex)}</b> ${q(v.pos)}${v.ord?` <span>(+${q(v.ord)} pending)</span>`:""}</div>`}).join("")||'<div class="x">No risk at SL</div>';
+  return `<div class="panel card" title="Sum of losses if every stop loss is hit, from entry"><div class="l">Gross risk at SL</div>
+    <div class="v neg">${dual(tot.pos)}</div>${body}${excl}${notes.join("")}</div>`;
 }
 function setRB(m){RB=m;localStorage.setItem("riskBase",m);$("rbP").classList.toggle("on",m==="portfolio");$("rbE").classList.toggle("on",m==="exchange");D&&render()}
 
+function allocPanel(acc){
+  const tot=acc.reduce((s,a)=>s+Math.max(0,a.equity||0),0);
+  if(!acc.length||tot<=0){$("alloc").hidden=true;return}
+  const col=a=>COLORS[D.accounts.indexOf(a)%COLORS.length];
+  $("alloc").hidden=false;
+  $("alloc").innerHTML=`<h3>Equity allocation</h3>
+    <div class="abar">${acc.map(a=>`<span style="width:${Math.max(0,a.equity)/tot*100}%;background:${col(a)}" title="${esc(a.name)}"></span>`).join("")}</div>
+    <div class="legend">${acc.map(a=>`<div><span class="sw" style="background:${col(a)}"></span><b>${esc(a.name)}</b>
+      <b>${fmtM(Math.max(0,a.equity)/tot*100)}%</b><span class="mut">$${fmtM(a.equity)} ${esc(a.currency)}</span></div>`).join("")}</div>`;
+}
+
+const exName=id=>{const a=D.accounts.find(a=>a.id===id);return esc(a?a.name:id)};
 function render(){
   const f=$("ex").value, ok=x=>f==="all"||x.exchange===f||x.id===f;
   const acc=D.accounts.filter(ok),pos=D.positions.filter(ok),ord=D.limit_orders.filter(ok);
   const eq=acc.reduce((s,a)=>s+a.equity,0),up=acc.reduce((s,a)=>s+a.unrealized_pnl,0),av=acc.reduce((s,a)=>s+a.available_balance,0);
   $("cards").innerHTML=
-   `<div class="card"><div class="l">Total equity</div><div class="v">$${fmtM(eq)}</div></div>
-    <div class="card"><div class="l">Available balance</div><div class="v">$${fmtM(av)}</div></div>
-    <div class="card"><div class="l">Unrealized PnL</div><div class="v ${cls(up)}">${up>=0?"+":""}${fmtM(up)}</div></div>`+
-   heatCard(pos,ord)+
-   acc.map(a=>`<div class="card"><div class="l">${esc(a.name)} equity</div><div class="v">${fmtM(a.equity)} <span class="mut">${esc(a.currency)}</span></div></div>`).join("");
-  $("errs").innerHTML=D.accounts.filter(a=>a.status==="error").map(a=>`<div class="err"><b>${esc(a.name)}</b>: ${esc(a.error)}</div>`).join("");
-  $("psub").textContent=`${pos.length} open positions`;
-  $("pos").innerHTML=pos.map(p=>`<div class="row"><div><span class="sym">${esc(p.symbol)}</span><span class="tag ${p.side}">${p.side.toUpperCase()}</span>
-    <span class="badge">${esc(p.exchange)}</span><div class="mut">${p.leverage?p.leverage+"x · ":""}${esc(p.margin_mode||"")} · size ${fmtP(p.size)}</div></div>
-    <div><div class="num">${fmtP(p.mark_price)}</div><div class="mut">entry ${fmtP(p.entry_price)}</div>
-    <div class="${cls(p.unrealized_pnl)}">${p.unrealized_pnl>=0?"+":""}${fmtM(p.unrealized_pnl)}</div></div>
-    <div class="risk" title="Loss if the stop loss is hit, from entry">${riskCell(riskOf(p,p.entry_price),p.exchange,"pos")}</div>
-    <div>${bar(p)}</div></div>`).join("")||'<div class="mut">None</div>';
-  $("osub").textContent=`${ord.length} plays awaiting fill · % to fill = distance of the limit from the current price · risk = loss at SL if filled`;
-  $("ord").innerHTML=ord.slice().sort((a,b)=>(a.distance_pct??1e9)-(b.distance_pct??1e9)).map(o=>`<div class="lrow">
-    <div><span class="sym">${esc(o.symbol)}</span><span class="tag ${o.side}">${o.side.toUpperCase()}</span><span class="badge">${esc(o.exchange)}</span>
-    <div class="mut">limit ${fmtP(o.limit_price)} · mark ${fmtP(o.mark_price)}${o.stop_loss!=null?" · SL "+fmtP(o.stop_loss):""}${o.reduce_only?" · reduce-only":""}</div></div>
-    <div class="risk" title="Loss if this order fills and its stop loss is hit">${o.reduce_only?'<div class="rl">reduce-only, no new risk</div>':riskCell(riskOf(o,o.limit_price),o.exchange,"order")}</div>
-    <div class="dist" title="Distance between the limit price and the current price"><div class="num" style="font-size:16px">${o.distance_pct==null?"–":fmtM(o.distance_pct)+"%"}</div><div class="rl">to fill</div></div></div>`).join("")||'<div class="mut">None</div>';
+   `<div class="panel card"><div class="l">Total equity</div><div class="v">${dual(eq)}</div><div class="x">${acc.length} account${acc.length===1?"":"s"}</div></div>
+    <div class="panel card"><div class="l">Available balance</div><div class="v">${dual(av)}</div><div class="x">${eq>0?fmtPct(av/eq*100)+" of equity":""}</div></div>
+    <div class="panel card"><div class="l">Unrealized PnL</div><div class="v ${cls(up)}">${dual(up,true)}</div><div class="x">${eq>0?(up>=0?"+":"")+fmtPct(up/eq*100).replace("—","")+" of equity":""}</div></div>`+
+   riskCard(pos,ord);
+  allocPanel(acc);
+  $("errs").innerHTML=D.accounts.filter(a=>a.status==="error").map(a=>`<div class="banner bad">${WARN_SVG}<span>${esc(a.name)}: ${esc(a.error)}</span></div>`).join("");
+
+  // positions
+  const ps=$("psort").value,pr=p=>{const r=riskOf(p,p.entry_price);return r.nosl?1e18:r.loss??-1};
+  const P=pos.slice().sort(ps==="pnl"?(a,b)=>b.unrealized_pnl-a.unrealized_pnl:ps==="symbol"?(a,b)=>a.symbol.localeCompare(b.symbol)
+    :ps==="exchange"?(a,b)=>a.exchange.localeCompare(b.exchange)||a.symbol.localeCompare(b.symbol):(a,b)=>pr(b)-pr(a));
+  $("pcount").textContent=pos.length;
+  const pnosl=pos.filter(p=>p.stop_loss==null).length;
+  $("palert").innerHTML=pnosl?`<span class="alert">${WARN_SVG}${pnosl} position${pnosl>1?"s":""} without SL</span>`:"";
+  $("plist").innerHTML=P.map(p=>`<div class="trow">
+    <div class="c0"><div class="l1"><span class="sym">${symName(p.symbol)}</span><span class="pill ${p.side}">${p.side.toUpperCase()}</span></div>
+      <div class="l2"><span class="ex">${exName(p.exchange)}</span><span>${p.leverage?p.leverage+"× ":""}${esc(cap(p.margin_mode||""))} · size ${fmtP(p.size)}${p.size_unit==="contracts"?" ct":""}</span></div></div>
+    <div data-k="Entry / Mark"><div class="kv">entry <b>${fmtP(p.entry_price)}</b></div><div class="kv">mark <b>${fmtP(p.mark_price)}</b></div></div>
+    <div data-k="Unrealized PnL"><div class="big ${cls(p.unrealized_pnl)}">${sgn(p.unrealized_pnl)}</div></div>
+    <div data-k="Loss at SL" title="Loss if the stop loss is hit, from entry">${posRisk(riskOf(p,p.entry_price),p.exchange)}</div>
+    <div class="c4" data-k="Price range">${bar(p)}</div></div>`).join("")||'<div class="empty">No open positions</div>';
+
+  // pending orders
+  const os=$("osort").value,orv=o=>{const r=riskOf(o,o.limit_price);return o.reduce_only?-2:r.nosl?1e18:r.loss??-1};
+  const O=ord.slice().sort(os==="symbol"?(a,b)=>a.symbol.localeCompare(b.symbol):os==="exchange"?(a,b)=>a.exchange.localeCompare(b.exchange)||a.symbol.localeCompare(b.symbol)
+    :os==="risk"?(a,b)=>orv(b)-orv(a):(a,b)=>(a.distance_pct??1e9)-(b.distance_pct??1e9));
+  $("ocount").textContent=ord.length;
+  const onosl=ord.filter(o=>!o.reduce_only&&o.stop_loss==null).length;
+  $("oalert").innerHTML=onosl?`<span class="alert">${WARN_SVG}${onosl} pending order${onosl>1?"s":""} without SL</span>`:"";
+  const maxD=Math.max(20,...ord.map(o=>Math.abs(o.distance_pct??0)));
+  $("olist").innerHTML=O.map(o=>`<div class="trow">
+    <div class="c0"><div class="l1"><span class="sym">${symName(o.symbol)}</span><span class="pill ${o.side}">${o.side.toUpperCase()}</span><span class="ex">${exName(o.exchange)}</span></div></div>
+    <div data-k="Type / Limit"><span class="kv">${esc(cap(o.order_type||"limit"))} <b>${fmtP(o.limit_price)}</b></span></div>
+    <div data-k="Mark"><span class="kv"><b>${fmtP(o.mark_price)}</b></span></div>
+    <div class="c3" data-k="Distance to fill" title="Distance between the limit price and the current price"><div class="dbar"><span style="width:${o.distance_pct==null?0:Math.min(100,Math.abs(o.distance_pct)/maxD*100)}%"></span></div></div>
+    <div data-k="Stop loss / risk" title="Loss if this order fills and its stop loss is hit">${ordRisk(o)}</div>
+    <div class="r" data-k="Distance"><span class="dist">${o.distance_pct==null?"—":fmtM(o.distance_pct)+"%"}</span></div></div>`).join("")||'<div class="empty">No pending orders</div>';
 }
+
+// ---- banner: why the page is not showing fresh live data
+let ST=null,STfail=false;
+function showBanner(){
+  const src=$("src").value,parts=[];let bad=false;
+  if(STfail)parts.push("Live connection unavailable");
+  else if(ST&&!ST.configured.length)parts.push("No exchange configured in .env");
+  else if(ST&&ST.last&&!ST.last.ok){parts.push("Last fetch failed"+(ST.last.error?": "+ST.last.error:""));bad=true}
+  if(src==="sample")parts.push("Showing sample data");
+  else if(src!=="live")parts.push("Showing snapshot "+($("src").selectedOptions[0]?.textContent||src));
+  if(LOADERR){parts.push("Failed to load data: "+LOADERR);bad=true}
+  $("banner").innerHTML=parts.length?`<div class="banner ${bad?"bad":""}">${WARN_SVG}<span>${esc(parts.join(" · "))}</span></div>`:"";
+}
+
 function say(t,ok=true){const m=$("msg");m.textContent=t;m.className="msg "+(ok?"ok":"bad");clearTimeout(say.t);say.t=setTimeout(()=>m.textContent="",8000)}
 async function loadSources(select){
   try{
@@ -151,20 +352,22 @@ async function loadSources(select){
     $("src").value=list.some(s=>s.id===cur)?cur:"live";
   }catch(e){/* no /sources (e.g. plain static server): keep live only */}
 }
+let LOADERR="";
 async function load(){
   const src=$("src").value,live=src==="live";
-  $("srcnote").hidden=live;$("srcnote").textContent=live?"":$("src").selectedOptions[0]?.textContent||src;
+  $("srcnote").hidden=live;$("srcnote").textContent=src==="sample"?"Sample data":src.startsWith("snapshot:")?"Snapshot":"";
   try{
     const r=await fetch(DATA_URL+"?source="+encodeURIComponent(src)+"&t="+Date.now(),{cache:"no-store"});
     if(!r.ok)throw new Error(r.status);
-    D=await r.json();
+    D=await r.json();LOADERR="";
     const cur=$("ex").value;
     $("ex").innerHTML='<option value="all">All exchanges</option>'+D.accounts.map(a=>`<option value="${esc(a.id)}">${esc(a.name)}</option>`).join("");
     $("ex").value=[...$("ex").options].some(o=>o.value===cur)?cur:"all";
-    const age=Math.round((Date.now()-new Date(D.generated_at))/1000),t=new Date(D.generated_at);
-    $("stamp").textContent=live?`Updated ${t.toLocaleTimeString("en-GB")} (${age}s ago)`:`Data from ${t.toLocaleString("en-GB")}`;
+    const t=new Date(D.generated_at);
+    $("stamp").textContent=live?`Last updated ${t.toLocaleTimeString("en-GB")} (${ago(D.generated_at)})`:`Data from ${t.toLocaleString("en-GB")}`;
     render();
-  }catch(e){$("stamp").textContent="Failed to load data.json: "+e.message}
+  }catch(e){LOADERR=e.message;$("stamp").textContent="Last updated —"}
+  showBanner();
 }
 async function post(url){const r=await fetch(url,{method:"POST"});let j={};try{j=await r.json()}catch(e){}return [r,j]}
 $("snap").onclick=async()=>{
@@ -174,31 +377,31 @@ $("snap").onclick=async()=>{
     await loadSources();say(`Saved ${j.name}`);
   }catch(e){say("Snapshot failed: "+e.message,false)}finally{b.disabled=false}
 };
-let ST=null;
-const ago=iso=>{const s=Math.max(0,Math.round((Date.now()-new Date(iso))/1000));return s<90?s+"s ago":Math.round(s/60)+" min ago"};
+const ago=iso=>{const s=Math.max(0,Math.round((Date.now()-new Date(iso))/1000));return s<90?s+"s ago":s<5400?Math.round(s/60)+" min ago":Math.round(s/3600)+" h ago"};
 function showStatus(){
   if(!ST)return;
   const none=!ST.configured.length;
-  $("fetch").disabled=none||ST.running;$("auto").disabled=none;$("auto").checked=ST.auto;
+  $("fetch").disabled=none||ST.running;$("auto").disabled=none;$("ivl").disabled=false;$("auto").checked=ST.auto;
   if(![...$("ivl").options].some(o=>+o.value===ST.interval))$("ivl").add(new Option(ST.interval+" s",ST.interval));
   $("ivl").value=String(ST.interval);
   const L=ST.last,parts=[];
-  let cls=ST.auto?"on":"";
+  let c=ST.auto?"on":"";
   if(none)parts.push("No exchange configured in .env · add keys and restart serve.py");
   else{
     parts.push(ST.configured.join(", "));
     parts.push(ST.auto?`auto-fetch every ${ST.interval}s`+(ST.next_in!=null&&!ST.running?` · next in ${ST.next_in}s`:""):"auto-fetch off");
   }
-  if(ST.running){parts.push("fetching…");cls="run"}
-  else if(L){parts.push(`last fetch ${ago(L.at)} `+(L.ok?"ok":"failed: "+(L.error||"")));if(!L.ok)cls="bad"}
-  $("fstat").innerHTML=`<span class="dot ${cls}"></span>`+esc(parts.join(" · "));
+  if(ST.running){parts.push("fetching…");c="run"}
+  else if(L){parts.push(`last fetch ${ago(L.at)} `+(L.ok?"ok":"failed: "+(L.error||"")));if(!L.ok)c="bad"}
+  $("fstat").innerHTML=`<span class="dot ${c}"></span>`+esc(parts.join(" · "));
 }
 async function loadStatus(){
   try{const r=await fetch("status?t="+Date.now(),{cache:"no-store"});if(!r.ok)throw 0;
-    const prev=ST?.last?.at;ST=await r.json();showStatus();
+    const prev=ST?.last?.at;ST=await r.json();STfail=false;showStatus();
     if(prev&&ST.last&&ST.last.at!==prev&&$("src").value==="live")load();  // new auto-fetch landed
   }
-  catch(e){$("fetch").disabled=$("auto").disabled=$("ivl").disabled=true;$("fstat").textContent="Fetching from the UI needs src/serve.py"}
+  catch(e){STfail=true;$("fetch").disabled=$("auto").disabled=$("ivl").disabled=true;$("fstat").textContent="Fetching from the UI needs src/serve.py"}
+  showBanner();
 }
 $("fetch").onclick=async()=>{
   const b=$("fetch");b.disabled=true;b.textContent="Fetching…";
@@ -215,6 +418,14 @@ async function setAuto(q){
 }
 $("auto").onchange=()=>setAuto("enabled="+($("auto").checked?1:0)+"&interval="+$("ivl").value);
 $("ivl").onchange=()=>setAuto("interval="+$("ivl").value);
+// settings popover
+const cfgOpen=o=>{$("cfg").hidden=!o;$("cfgbtn").setAttribute("aria-expanded",o)};
+$("cfgbtn").onclick=e=>{e.stopPropagation();cfgOpen($("cfg").hidden)};
+document.addEventListener("click",e=>{if(!$("cfg").hidden&&!e.target.closest(".cfgwrap"))cfgOpen(false)});
+document.addEventListener("keydown",e=>{if(e.key==="Escape")cfgOpen(false)});
+// sort choices persist
+for(const id of ["psort","osort"]){const v=localStorage.getItem(id);if(v&&[...$(id).options].some(o=>o.value===v))$(id).value=v;
+  $(id).onchange=()=>{localStorage.setItem(id,$(id).value);D&&render()}}
 $("rbP").onclick=()=>setRB("portfolio");$("rbE").onclick=()=>setRB("exchange");setRB(RB);
 $("src").onchange=load;$("ex").onchange=()=>D&&render();$("rf").onclick=async()=>{await loadSources();load()};
 loadSources().then(load);loadStatus();
