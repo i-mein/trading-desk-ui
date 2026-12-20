@@ -31,6 +31,12 @@ All notable changes to Futures Desk are listed here, newest first.
 - **Equity allocation** bar showing each exchange's share of total equity.
 - A banner that says when you are not looking at fresh live data (sample or snapshot
   selected, no exchange configured, server unreachable, last fetch failed).
+- **Coin icons** next to each pair: 50 SVGs in `assets/icons/` (top 50 coins by market cap that
+  [spothq/cryptocurrency-icons](https://github.com/spothq/cryptocurrency-icons) has, CC0),
+  served at `/icons/<symbol>.svg`; a coloured letter circle for coins without one.
+- Icons for PYTH, ENA, ENS, BOME, WLD, MON (Monad; `MONAD…` pairs too), ARB, ZRO
+  (SVG, from Hyperliquid) and BASED, ICNT, EVAA, AKE (PNG, from CoinGecko). PNG icons are
+  now supported.
 - A screenshot of the viewer in the README (`assets/viewer.png`).
 - This changelog.
 

@@ -11,6 +11,7 @@ src/fetch_data.py      exchanges -> data/data.json
 src/serve.py           serves the viewer + data, snapshot and fetch endpoints on 127.0.0.1
 artifacts/viewer.html  the viewer (static HTML + JS)
 assets/sample.json     example data (committed, never overwritten)
+assets/icons/          coin icons (62 coins, SVG/PNG), shown next to each pair
 data/                  your private data, git-ignored:
   data.json            live data (overwritten by fetch_data.py)
   snapshots/           saved snapshots
@@ -111,6 +112,8 @@ Stop the server with **Ctrl+C** in its terminal.
   `data.json` is never overwritten with empty data.
 - **Sort by** on each panel: positions by risk, PnL, symbol or exchange; orders by
   closest to fill, risk if filled, symbol or exchange (remembered by the browser).
+- **Coin icons** next to each pair, from [`assets/icons/`](assets/icons/README.md); coins
+  without an icon get a letter circle. To add one, drop `<symbol>.svg` or `.png` (lower case) in that folder.
 - **SL labels**: positions show *No SL* or *Risk-free*; pending orders show *SL &lt;price&gt;*,
   *No SL* or *Reduce-only*, and the panel header counts orders without an SL.
 - The layout adapts to tablet and phone widths; the four summary cards always stay on one
@@ -143,6 +146,7 @@ Server endpoints (local only):
 - `POST /snapshot?source=<id>`
 - `POST /fetch`, `GET /status` 
 - `POST /auto?enabled=0|1&interval=<s>`
+- `GET /icons` (list), `GET /icons/<symbol>.svg|png`
 
 ## Smoke test (offline)
 

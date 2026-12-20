@@ -41,6 +41,9 @@ HOST = os.getenv("HOST", "127.0.0.1")
 PORT = int(os.getenv("PORT", 8000))
 VIEWER = ROOT / "artifacts" / "viewer.html"
 SAMPLE = ROOT / "assets" / "sample.json"
+ICONS = ROOT / "assets" / "icons"          # coin icons: <symbol>.svg or .png, lower case
+ICON_RE = re.compile(r"^/icons/([a-z0-9]{1,15}\.(svg|png))$")
+ICON_TYPES = {"svg": "image/svg+xml", "png": "image/png"}
 FETCH_SCRIPT = ROOT / "src" / "fetch_data.py"
 FETCH_TIMEOUT = int(os.getenv("FETCH_TIMEOUT", 120))
 MIN_INTERVAL, MAX_INTERVAL = 5, 3600
@@ -184,11 +187,11 @@ fetcher = Fetcher()
 
 
 class Handler(http.server.BaseHTTPRequestHandler):
-    def _send(self, code, body: bytes, ctype):
+    def _send(self, code, body: bytes, ctype, cache="no-store"):
         self.send_response(code)
         self.send_header("Content-Type", ctype)
         self.send_header("Content-Length", str(len(body)))
-        self.send_header("Cache-Control", "no-store")
+        self.send_header("Cache-Control", cache)
         self.end_headers()
         self.wfile.write(body)
 
@@ -206,6 +209,13 @@ class Handler(http.server.BaseHTTPRequestHandler):
             return self._json(200, list_sources())
         if route == "/status":
             return self._json(200, fetcher.status())
+        if route == "/icons":  # which coins have an icon, so the viewer only asks for those
+            names = sorted(p.name for p in ICONS.iterdir() if ICON_RE.match("/icons/" + p.name)) if ICONS.is_dir() else []
+            return self._json(200, names)  # file names, e.g. "btc.svg", "based.png"
+        m = ICON_RE.match(route)
+        if m and (ICONS / m.group(1)).is_file():
+            return self._send(200, (ICONS / m.group(1)).read_bytes(), ICON_TYPES[m.group(2)],
+                              cache="public, max-age=86400")
         if route == "/data.json":
             path = resolve(self._source())
             if path is not None and path.is_file():

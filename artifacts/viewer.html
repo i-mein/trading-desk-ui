@@ -73,6 +73,8 @@ header{display:flex;align-items:center;justify-content:space-between;gap:12px;fl
 #ord .thead,#ord .trow{grid-template-columns:minmax(230px,1.6fr) 140px 100px minmax(140px,1.6fr) 175px 76px}
 .r{text-align:right}
 .sym{font-weight:700;font-size:16px;white-space:nowrap}
+.cicon{width:22px;height:22px;border-radius:50%;flex:none;display:inline-grid;place-items:center;font-size:11px;font-weight:700;color:#fff;overflow:hidden}
+.cicon img{width:100%;height:100%;display:block}.cicon:has(img){background:#eef0f5}
 .pill{display:inline-block;font-size:11px;font-weight:700;letter-spacing:.03em;padding:2px 7px;border-radius:5px;vertical-align:middle;white-space:nowrap}
 .pill.long{color:var(--g);background:#13301f}.pill.short{color:var(--r);background:#3a1618}
 .ex{display:inline-block;font-size:12px;padding:2px 8px;border-radius:5px;background:var(--line2);color:#d6dae4;white-space:nowrap}
@@ -197,7 +199,18 @@ const symName=s=>esc(String(s??"").split(/[_\-\/]/).filter(Boolean).join(" / "))
 const cap=s=>s?s[0].toUpperCase()+s.slice(1):"";
 const COLORS=["#2fd197","#8b8cf6","#f0a35e","#5fb4f5","#f472b6","#e9b949"];
 const WARN_SVG='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z"/><path d="M12 9v4M12 17h.01"/></svg>';
-let D=null;
+let D=null,ICONS=new Map();  // coin -> file name, e.g. btc -> btc.svg
+// coin icons from assets/icons (served at /icons); letter circle when there is none
+const ICON_ALIAS={monad:"mon"};
+const baseCoin=s=>String(s??"").split(/[_\-\/]/)[0].toLowerCase();
+function iconFor(sym){
+  const b=baseCoin(sym),cands=[b,b.replace(/^\d+/,""),b.replace(/^k(?=[a-z])/,""),ICON_ALIAS[b]];
+  const hit=cands.find(c=>ICONS.has(c));
+  if(hit)return `<span class="cicon"><img src="icons/${ICONS.get(hit)}" alt="" loading="lazy"></span>`;
+  let h=0;for(const ch of b)h=(h*31+ch.charCodeAt(0))>>>0;
+  return `<span class="cicon" style="background:hsl(${h%360} 45% 38%)" aria-hidden="true">${esc((b.replace(/^\d+/,"")[0]||"?").toUpperCase())}</span>`;
+}
+async function loadIcons(){try{const r=await fetch("icons");if(r.ok){ICONS=new Map((await r.json()).map(f=>[f.replace(/\.\w+$/,""),f]));D&&render()}}catch(e){}}
 
 // ---- price range: SL — entry — mark — TP
 function bar(p){
@@ -306,7 +319,7 @@ function render(){
   const pnosl=pos.filter(p=>p.stop_loss==null).length;
   $("palert").innerHTML=pnosl?`<span class="alert">${WARN_SVG}${pnosl} position${pnosl>1?"s":""} without SL</span>`:"";
   $("plist").innerHTML=P.map(p=>`<div class="trow">
-    <div class="c0"><div class="l1"><span class="sym">${symName(p.symbol)}</span><span class="pill ${p.side}">${p.side.toUpperCase()}</span></div>
+    <div class="c0"><div class="l1">${iconFor(p.symbol)}<span class="sym">${symName(p.symbol)}</span><span class="pill ${p.side}">${p.side.toUpperCase()}</span></div>
       <div class="l2"><span class="ex">${exName(p.exchange)}</span><span>${p.leverage?p.leverage+"× ":""}${esc(cap(p.margin_mode||""))} · size ${fmtP(p.size)}${p.size_unit==="contracts"?" ct":""}</span></div></div>
     <div data-k="Entry / Mark"><div class="kv">entry <b>${fmtP(p.entry_price)}</b></div><div class="kv">mark <b>${fmtP(p.mark_price)}</b></div></div>
     <div data-k="Unrealized PnL"><div class="big ${cls(p.unrealized_pnl)}">${sgn(p.unrealized_pnl)}</div></div>
@@ -322,7 +335,7 @@ function render(){
   $("oalert").innerHTML=onosl?`<span class="alert">${WARN_SVG}${onosl} pending order${onosl>1?"s":""} without SL</span>`:"";
   const maxD=Math.max(20,...ord.map(o=>Math.abs(o.distance_pct??0)));
   $("olist").innerHTML=O.map(o=>`<div class="trow">
-    <div class="c0"><div class="l1"><span class="sym">${symName(o.symbol)}</span><span class="pill ${o.side}">${o.side.toUpperCase()}</span><span class="ex">${exName(o.exchange)}</span></div></div>
+    <div class="c0"><div class="l1">${iconFor(o.symbol)}<span class="sym">${symName(o.symbol)}</span><span class="pill ${o.side}">${o.side.toUpperCase()}</span><span class="ex">${exName(o.exchange)}</span></div></div>
     <div data-k="Type / Limit"><span class="kv">${esc(cap(o.order_type||"limit"))} <b>${fmtP(o.limit_price)}</b></span></div>
     <div data-k="Mark"><span class="kv"><b>${fmtP(o.mark_price)}</b></span></div>
     <div class="c3" data-k="Distance to fill" title="Distance between the limit price and the current price"><div class="dbar"><span style="width:${o.distance_pct==null?0:Math.min(100,Math.abs(o.distance_pct)/maxD*100)}%"></span></div></div>
@@ -428,6 +441,6 @@ for(const id of ["psort","osort"]){const v=localStorage.getItem(id);if(v&&[...$(
   $(id).onchange=()=>{localStorage.setItem(id,$(id).value);D&&render()}}
 $("rbP").onclick=()=>setRB("portfolio");$("rbE").onclick=()=>setRB("exchange");setRB(RB);
 $("src").onchange=load;$("ex").onchange=()=>D&&render();$("rf").onclick=async()=>{await loadSources();load()};
-loadSources().then(load);loadStatus();
+loadIcons();loadSources().then(load);loadStatus();
 setInterval(load,POLL_MS);setInterval(loadStatus,5000);
 </script></body></html>

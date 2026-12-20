@@ -293,7 +293,13 @@ def serve_check():
         check(json.loads(live.read_text()) == json.loads(EXAMPLE.read_text()), "live file left unchanged")
         check(post(base + "/auto?enabled=1")[0] == 400, "POST /auto?enabled=1 refused with no exchanges")
 
-        for bad in ("/../.env", "/data.json?source=snapshot:../../.env", "/data.json?source=nope"):
+        icons = json.loads(get(base + "/icons")[2])
+        check(len(icons) >= 50 and "btc.svg" in icons, f"/icons lists the coin icons ({len(icons)})")
+        st, ct, body = get(base + "/icons/btc.svg")
+        check(st == 200 and "svg" in ct and body.lstrip().startswith(b"<svg"), "/icons/btc.svg -> 200 image/svg+xml")
+
+        for bad in ("/../.env", "/data.json?source=snapshot:../../.env", "/data.json?source=nope",
+                    "/icons/BTC.svg", "/icons/nope.svg", "/icons/btc.gif", "/icons/README.md", "/icons/..%2f..%2f.env.svg"):
             try:
                 get(base + bad); check(False, f"{bad} -> 404")
             except urllib.error.HTTPError as e:
